@@ -22,9 +22,9 @@ import { RelayVideoProtocol } from '../js/features/execution/protocols/api6789-v
 import { createReferenceImageCatalog } from '../js/features/media/reference-image-catalog.js';
 import { createCanvasImageSourceId } from '../js/features/media/reference-image-identity.js';
 import { registerPromptImageMention, resolvePromptImageMentions } from '../js/nodes/prompt-image-mentions.js';
+import { buildOpenAiVideoRequest, getImageInputKeys } from '../js/features/execution/provider-request-utils.js';
 
 const runnerSource = await readFile(new URL('../js/features/execution/workflow-runner.js', import.meta.url), 'utf8');
-const requestUtilsSource = await readFile(new URL('../js/features/execution/provider-request-utils.js', import.meta.url), 'utf8');
 const contextMenuSource = await readFile(new URL('../js/features/ui/context-menu-controller.js', import.meta.url), 'utf8');
 const indexSource = await readFile(new URL('../index.html', import.meta.url), 'utf8');
 
@@ -559,8 +559,11 @@ test('null and undefined orders retain legacy numbered-port ranking instead of b
 
 test('execution retains multiple reference image sources', () => {
     assert.match(runnerSource, /isMultiConnectionInput\(node\?\.type, connection\.to\.port\)[\s\S]*?appendReferenceImages\([\s\S]*?outputValue/);
-    assert.match(requestUtilsSource, /key === 'referenceImages'/);
-    assert.match(requestUtilsSource, /return normalizeImageList\(inputs\.referenceImages\)/);
+    const inputs = { referenceImages: [['first'], 'second'], image_1: 'frame' };
+    assert.deepEqual(getImageInputKeys(inputs), ['image_1', 'referenceImages']);
+    const body = buildOpenAiVideoRequest({ modelCfg: { modelId: 'example' }, inputs });
+    assert.deepEqual(body.Ingredients_images, ['first', 'second']);
+    assert.deepEqual(body.image, ['frame']);
 });
 
 test('the obsolete port-count menu is replaced by disconnect-all', () => {

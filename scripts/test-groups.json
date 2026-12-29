@@ -57,13 +57,23 @@
       "tests": ["tests/model-library-app-browser.test.mjs", "tests/model-provider-onboarding-app-browser.test.mjs", "tests/protocol-overrides.test.mjs"]
     },
     {
+      "pattern": "^js/(?:features/model-api/(?:core[.]js|media/|responses/(?:image|video)[.]js|execution/access[.]js)|nodes/(?:generation-input-projection|video-execution-input-record)[.]js)",
+      "tests": [
+        "tests/model-media-plan.test.mjs", "tests/model-media-tasks.test.mjs", "tests/model-media-bridges.test.mjs",
+        "tests/generation-input-projection.test.mjs", "tests/canvas-mcp-actions.test.mjs", "tests/saved-canvas-execution.test.mjs",
+        "tests/openai-reference-image-request.test.mjs", "tests/reference-image-multi-connection.test.mjs",
+        "tests/provider-video-app-browser.test.mjs", "tests/web-video-browser.test.mjs", "tests/web-image-browser.test.mjs"
+      ]
+    },
+    {
       "pattern": "^(js/features/model-api/|tests/fixtures/model-api/.*\\.mjs$)",
       "tests": [
         "tests/model-api-chat.test.mjs",
         "tests/model-api-chat-loop.test.mjs",
         "tests/model-api-families.test.mjs",
         "tests/model-api-extension.test.mjs",
-        "tests/model-api-boundaries.test.mjs"
+        "tests/model-api-boundaries.test.mjs",
+        "tests/model-library-standalone.test.mjs"
       ]
     },
     {"pattern": "^css/themes(?:/[^/]+)?\\.css$", "tests": ["tests/theme-color-audit-browser.test.mjs", "tests/theme-live-color-audit-browser.test.mjs", "tests/menu-dialog-theme-visual.test.mjs", "tests/settings-theme-visual.test.mjs", "tests/prompt-agent-result-preview-theme-browser.test.mjs", "tests/prompt-agent-compact-controls-app-browser.test.mjs", "tests/node-parameter-style-matrix-browser.test.mjs", "tests/image-prompt-source-layout-theme-browser.test.mjs"]},
@@ -405,6 +415,10 @@
       "tier": "browser", "groups": ["protocol", "workflow", "media"],
       "sources": ["js/features/execution/workflow-runner.js", "js/features/execution/async-media-execution.js", "js/features/execution/media-task-runtime.js", "js/features/workflow/workflow-runtime-manager.js", "js/features/media/video/web-video.js", "js/services/web-workflows.js", "js/services/web-history.js", "tests/helpers/web-site.mjs", "tests/helpers/web-test-video.mjs", "tests/helpers/workflow-run-shortcut.mjs"]
     },
+    "tests/canvas-api-wire-browser.test.mjs": {
+      "tier": "browser", "groups": ["protocol", "workflow", "media"],
+      "sources": ["js/features/model-api/core.js", "js/features/execution/provider-access.js", "js/features/execution/image-request-plan.js", "tests/fixtures/model-api/openlux-video.mjs"]
+    },
     "tests/web-video-browser.test.mjs": {
       "tier": "browser", "groups": ["protocol", "workflow", "media"],
       "sources": ["js/features/model-api/responses/video-rejection.js", "js/features/model-api/transport/web-stream.js", "js/features/model-api/protocols/video-template.js", "js/features/model-api/client.js", "js/features/execution/provider-access.js", "js/features/execution/workflow-runner.js", "js/nodes/node-dom-bindings.js", "js/nodes/video-protocol-card.js", "css/features/image-first-canvas.css", "js/features/media/video/video-download.js", "js/app/web-bootstrap.js", "js/app/web-execution.js", "js/app/bootstrap-impl.js", "js/features/workflow/workflow-runtime-manager.js", "js/features/execution/async-media-execution.js", "js/features/execution/execution-core.js", "js/features/execution/media-task-runtime.js", "js/features/media/media-controller.js", "js/features/media/video/video-result-persistence.js", "js/features/media/video/web-video.js", "js/nodes/node-lifecycle.js", "js/features/model-api/transport/web-media.js", "js/features/model-api/transport/web-authorization.js", "tests/helpers/web-site.mjs", "tests/helpers/web-test-video.mjs", "js/features/model-api/transport/object-storage.js", "js/features/model-api/transport/web-object-storage.js", "js/features/media/object-storage.js", "js/features/settings/object-storage.js", "js/features/execution/video-references.js", "tests/fixtures/model-api/openlux-video.mjs"]
@@ -691,6 +705,7 @@
     "tests/model-media-results.test.mjs": {"tier": "integration", "groups": ["media", "workflow"], "sources": ["js/features/model-api/media/results.js", "js/features/execution/image-delivery.js", "js/features/execution/seedream-group-response.js", "js/features/execution/workflow-runner.js", "js/features/execution/concurrent-request-status-ui.js"]},
     "tests/model-media-tasks.test.mjs": {"tier": "integration", "groups": ["media", "workflow"], "sources": ["js/features/model-api/responses/video-rejection.js", "js/features/execution/execution-core.js", "js/features/media/video/video-download.js", "js/features/model-api/media/tasks.js", "js/features/execution/media-task-runtime.js", "js/features/execution/async-media-execution.js", "js/features/canvas-mcp/saved-canvas-provider-execution.js", "js/features/canvas-mcp/saved-canvas-worker.mjs", "js/features/workflow/workflow-runtime-manager.js"]},
     "tests/model-api-boundaries.test.mjs": {"tier": "fast", "groups": ["protocol"]},
+    "tests/model-library-standalone.test.mjs": {"tier": "fast", "groups": ["protocol", "media"], "sources": ["scripts/export-model-api.mjs", "docs/architecture/model-api/standalone.md", "tests/fixtures/model-api/relay-copies.json"]},
     "tests/model-runtime-canvas.test.mjs": {"tier":"integration","groups":["canvas","agent","protocol"],"sources":["js/features/canvas-mcp/saved-canvas-worker.mjs","js/features/canvas-mcp/saved-canvas-provider-execution.js"]},
     "tests/provider-protocol-cutover.test.mjs": {
       "tier": "integration", "groups": ["settings", "protocol"],

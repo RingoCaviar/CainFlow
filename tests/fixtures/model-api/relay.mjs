@@ -19,7 +19,9 @@ async function listen(t, calls, expected, path) {
             if (!authorized) return response.writeHead(401).end();
             return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ data: [{ id: alias }] }));
         }
-        if (request.url === urlImagePath || request.url.startsWith('/v1/videos') || request.url.startsWith('/v1/images/')) {
+        const aurora = ['/v2/paint', '/v2/retouch', '/cinema/create', '/cinema/relay-task/status',
+            '/cinema/relay-task/file'].includes(request.url);
+        if (aurora || request.url === urlImagePath || request.url.startsWith('/v1/videos') || request.url.startsWith('/v1/images/')) {
             const contentType = request.headers['content-type'] || '';
             let body;
             if (contentType.startsWith('multipart/form-data;')) {
@@ -34,6 +36,15 @@ async function listen(t, calls, expected, path) {
             const authorized = request.headers.authorization === 'Bearer fixture-' + expected;
             calls.push({ site: expected, path: request.url, method: request.method, contentType, body, authorized });
             if (!authorized) return response.writeHead(401).end();
+            if (aurora) {
+                if (request.url.endsWith('/file')) {
+                    return response.writeHead(200, { 'content-type': 'video/mp4' }).end('fixture-video');
+                }
+                const payload = request.url.startsWith('/cinema/')
+                    ? { job: { code: 'relay-task', state: request.method === 'GET' ? 'completed' : 'queued' } }
+                    : { result: { pictures: [{ b64_json: 'ZmFrZQ==' }] } };
+                return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(payload));
+            }
             if (request.url === urlImagePath) {
                 const refusal = body.prompt === 'reject';
                 const item = body.response_format === 'url' ? { url: 'https://assets.invalid/result.png' } : { b64_json: 'ZmFrZQ==' };

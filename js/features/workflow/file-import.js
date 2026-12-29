@@ -111,6 +111,18 @@ export async function readFileImportInfo(workflowId, nodeId, fileImport, version
     return (await fileImportResponse(fileImportUrl('info', workflowId, nodeId, fileImport, version))).json();
 }
 
+export async function readOriginalFileBytes(file, signal, failure = message => new Error(message)) {
+    if (!isOriginalFileUrl(file.url)) throw failure('文件附件没有可用的原文件引用，请重新定位原件。');
+    const response = await fetch(file.url, { cache: 'no-store', signal });
+    if (!response.ok) {
+        const error = await response.json().catch(() => ({}));
+        throw failure(error.error || '无法读取原文件。');
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.byteLength !== file.size) throw failure('原文件在读取期间发生变化，请重新运行。');
+    return bytes;
+}
+
 export async function readOriginalImageDataUrl(url) {
     if (!isOriginalFileUrl(url)) throw new Error('无法读取原件图片。');
     const blob = await (await fileImportResponse(url)).blob();

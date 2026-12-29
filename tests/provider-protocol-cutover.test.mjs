@@ -5,9 +5,7 @@ import test from 'node:test';
 import { startCainflowServer } from './helpers/browser-theme-fixture.mjs';
 import { startRelay, alias, answer, prompt, route } from './fixtures/model-api/relay.mjs';
 
-test('a protocol JSON copy routes a same-name model to its own site and survives restart', {
-    skip: process.platform !== 'win32', timeout: 45000
-}, async t => {
+function useFixtureCatalog(t) {
     // Load the published catalog in this test process with only its copies file changed.
     const copies = readFileSync(new URL('./fixtures/model-api/relay-copies.json', import.meta.url));
     const hook = registerHooks({ load(url, context, next) {
@@ -15,6 +13,12 @@ test('a protocol JSON copy routes a same-name model to its own site and survives
             ? { shortCircuit: true, format: 'json', source: copies } : next(url, context);
     } });
     t.after(() => hook.deregister());
+}
+
+test('a protocol JSON copy routes a same-name model to its own site and survives restart', {
+    skip: process.platform !== 'win32', timeout: 45000
+}, async t => {
+    useFixtureCatalog(t);
     const { createHttpBridge } = await import('../js/features/model-api/index.js');
     const { previewCutover, commitCutover } = await import('../js/features/settings/model-cutover.js');
     const { createChatRequestPlan, requestChatCompletion } = await import('../js/features/execution/chat-request-plan.js');
@@ -59,3 +63,66 @@ test('a protocol JSON copy routes a same-name model to its own site and survives
     assert.throws(() => plan('relay'), /协议/);
     assert.equal(calls.length, 2);
 });
+
+for (const platform of ['Local', 'Web']) {
+    test(platform + ' delivers a fictional supplier upgrade through the settings and media transports', {
+        skip: platform === 'Local' && process.platform !== 'win32', timeout: 45000
+    }, async t => {
+        useFixtureCatalog(t);
+        const api = await import('../js/features/model-api/index.js');
+        const { previewCutover, commitCutover } = await import('../js/features/settings/model-cutover.js');
+        const { createImageRequestPlan } = await import('../js/features/execution/image-request-plan.js');
+        const { origin, calls } = await startRelay(t);
+        const provider = { id: 'aurora', name: 'Aurora', type: 'openai', endpoint: origin };
+        const state = { providers: [provider], models: ['image', 'video'].map(taskType => ({
+            id: taskType, taskType, name: alias, modelId: alias, providerId: provider.id, providerIds: [provider.id],
+            providerModelId: taskType, protocol: taskType === 'image' ? 'openai' : 'veo-openai',
+            protocolId: taskType === 'image' ? 'aurora-paint' : 'aurora-film'
+        })) };
+        const preview = previewCutover(state, p => p.endpoint + '/v1/models', provider.id);
+        const key = 'fixture-relay';
+        const flags = { guided: true, atomic: true };
+        let transport;
+        if (platform === 'Local') {
+            const app = await startCainflowServer();
+            t.after(() => app.stop());
+            const bridge = api.createHttpBridge((path, init) => fetch(app.baseUrl + path,
+                { ...init, headers: { ...init.headers, Origin: app.baseUrl } }));
+            const session = app.baseUrl + '/api/storage/documents/session';
+            const save = async () => (await fetch(session, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ value: state }) })).ok;
+            await commitCutover(state, preview, bridge, save, key, flags);
+            transport = api.createModelTransport(bridge);
+        } else {
+            const authorization = api.webProviderSession.prepare(provider, key);
+            t.after(() => api.webProviderSession.revoke(provider.id));
+            await commitCutover(state, preview, authorization.bridge, async () => true, '', flags);
+            await authorization.commit();
+            transport = api.webMediaTransport;
+        }
+        assert.equal(JSON.stringify(state).includes(key), false);
+        const site = state.providers[0];
+        const readImage = async () => new Blob(['ref'], { type: 'image/png' });
+        const engine = api.createMediaClient({ transport, readImage });
+        const image = { provider: site, model: state.models[0], settings: {}, inputs: { image: 'data:image/png;base64,cmVm' }, prompt };
+        const previewImage = createImageRequestPlan(image);
+        assert.equal(previewImage.preview().contentType, 'multipart/form-data');
+        assert.equal(previewImage.url, origin + '/v2/retouch');
+        const edit = engine.planImage(image);
+        assert.deepEqual(edit.body, previewImage.buildBody());
+        assert.equal(calls.length, 0);
+        assert.equal((await engine.submit(edit)).dataUrl, 'data:image/png;base64,ZmFrZQ==');
+        const video = { provider: site, model: state.models[1] };
+        const { id } = await engine.submit(engine.planVideo({ ...video, prompt }));
+        assert.equal(id, 'relay-task');
+        assert.equal((await engine.query(video, id)).status, 'completed');
+        assert.equal(await (await engine.download(video, id)).text(), 'fixture-video');
+        assert.deepEqual(calls.map(c => c.path), ['/v2/retouch', '/cinema/create', '/cinema/relay-task/status', '/cinema/relay-task/file']);
+        assert.ok(calls.every(c => c.authorized && c.site === 'relay'));
+        assert.deepEqual(calls[0].body.engine, [alias]);
+        assert.deepEqual(calls[0].body.description, [prompt]);
+        assert.deepEqual(calls[0].body.image, [{ type: 'image/png', bytes: 'cmVm' }]);
+        assert.equal(calls[1].body.engine, alias);
+        assert.equal(calls[1].body.description, prompt);
+    });
+}

@@ -1,25 +1,8 @@
 /**
  * 执行链路里的图片/文本输入输出归一化工具。
  */
-export function normalizeImageList(value) {
-    if (typeof value === 'string') {
-        return value.trim() ? [value] : [];
-    }
-    if (Array.isArray(value)) {
-        return value.flatMap((item) => normalizeImageList(item));
-    }
-    if (value && typeof value === 'object') {
-        return normalizeImageList(
-            value.imageList ??
-            value.images ??
-            value.image ??
-            value.dataUrl ??
-            value.url ??
-            []
-        );
-    }
-    return [];
-}
+import { normalizeImageList } from '../model-api/index.js';
+export { normalizeImageList };
 
 /**
  * Return the durable Media references associated with an ImageImport node.

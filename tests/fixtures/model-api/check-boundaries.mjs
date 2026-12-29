@@ -12,6 +12,9 @@ const textClient = /^features\/(?:execution\/(?:chat-request-plan|model-runtime)
 // Token checks cover common literal dynamic imports and prohibited calls in this small core.
 function violations(path, source) {
     const inside = path.startsWith(core);
+    const platform = name => name === core + 'index.js' || name === core + 'transport/legacy-ark.js' ||
+        posix.basename(name).startsWith('web-');
+    const standalone = inside && !platform(path);
     const adapter = path.startsWith(core + 'adapters/');
     const transport = path.startsWith(core + 'transport/');
     const deps = [...new SourceTextModule(source).dependencySpecifiers];
@@ -35,7 +38,8 @@ function violations(path, source) {
         }
         if (!inside && !source.includes('model-api')) continue;
         if (!transport && ['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource'].includes(word) && next === '(') errors.add('network');
-        if (adapter && ['document', 'window', 'localStorage', 'sessionStorage'].includes(word) && next === '.') errors.add('ui');
+        if (standalone && ['document', 'window', 'localStorage', 'sessionStorage', 'indexedDB'].includes(word) &&
+            next === '.') errors.add('ui');
         if (inside && ['eval', 'Function'].includes(word) && next === '(') errors.add('code');
         if (!transport && /^(?:['"]?authorization['"]?|['"]x-api-key['"])$/i.test(word) &&
             next === ':' && tokens[i + 2]?.match(/^['"`]/)) errors.add('auth');
@@ -47,6 +51,7 @@ function violations(path, source) {
         const target = spec.startsWith('.') ? posix.join(posix.dirname(path), spec) : spec.replace(/^\/?js\//, '');
         if (!inside && target.startsWith(core) && target !== core + 'index.js') errors.add('private-import');
         if (inside && !target.startsWith(core)) errors.add('external');
+        if (standalone && platform(target)) errors.add('platform-dependency');
         if (adapter && !target.startsWith(core + 'adapters/') && !target.startsWith(core + 'contracts/')) errors.add('adapter-dependency');
         if (transport && !target.startsWith(core + 'transport/') && !target.startsWith(core + 'contracts/')) errors.add('transport-dependency');
         if (inside && !adapter && target.startsWith(core + 'adapters/') &&
@@ -65,6 +70,10 @@ for (const [path, source, code] of [
     [consumer, "import('../model-api/resolution/plan.js')", 'private-import'],
     [consumer, "import '../model-api/index.js'; payload.choices[0]", 'raw-response'],
     [consumer, "import '../model-api/index.js'; if (d.providerId === 'vendor') {}", 'vendor-branch'],
+    [consumer, "import '../model-api/core.js'", 'private-import'],
+    [core + 'media/client.js', "import '../transport/web-media.js'", 'platform-dependency'],
+    [core + 'core.js', "export * from './index.js'", 'platform-dependency'],
+    [core + 'media/image-plan.js', "globalThis.indexedDB.open('store')", 'ui'],
     [family, "import '../../ui/view.js'", 'external'],
     [family, "import '../execution/execution.js'", 'adapter-dependency'],
     [family, "globalThis.fetch('/x')", 'network'],

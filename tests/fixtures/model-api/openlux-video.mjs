@@ -117,8 +117,9 @@ export async function checkDurationRejection(app, fixture, request) {
 }
 
 // Start from an empty provider list on both Local and Web. Fixture secrets stay on loopback.
-export async function addVideoModel({ evaluate, waitFor }, { endpoint, apikey, modelId, protocolId, remember = true }) {
+export async function addFixtureModel({ evaluate, waitFor }, { endpoint, apikey, modelId, protocolId, task, remember = true }) {
     assert.equal(new URL(endpoint).hostname, '127.0.0.1');
+    assert.ok(['chat', 'image', 'video'].includes(task));
     const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
     await click('#btn-settings');
     await click('#btn-add-provider');
@@ -141,16 +142,21 @@ export async function addVideoModel({ evaluate, waitFor }, { endpoint, apikey, m
     })()`);
     const ready = 'document.querySelector("#models-list").getAttribute("aria-busy")==="false"';
     await waitFor(ready);
-    if (!await evaluate("document.querySelector('input[data-task=video]').checked")) await click('input[data-task=video]');
+    const checkbox = 'input[data-task=' + task + ']';
+    if (!await evaluate(`document.querySelector('${checkbox}').checked`)) await click(checkbox);
     await waitFor(ready);
     await evaluate(`(() => {
-        const control = document.querySelector('select[data-task=video]');
+        const control = document.querySelector('select[data-task=${task}]');
         control.value = ${JSON.stringify(protocolId)};
         control.dispatchEvent(new Event('change'));
     })()`);
     await waitFor(ready);
-    assert.equal(await evaluate("document.querySelector('select[data-task=video]').value"), protocolId);
+    assert.equal(await evaluate(`document.querySelector('select[data-task=${task}]').value`), protocolId);
     await click('#settings-close');
+}
+
+export function addVideoModel(app, options) {
+    return addFixtureModel(app, { ...options, task: 'video' });
 }
 
 export async function chooseVideoModel({ evaluate }) {

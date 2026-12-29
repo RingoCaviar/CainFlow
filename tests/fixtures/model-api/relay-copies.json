@@ -12,5 +12,37 @@
     "output": { "choices": "result.answers" },
     "encodes": ["chat", "instructions"],
     "completion": "terminal"
+  },
+  {
+    "id": "aurora-paint",
+    "name": "Aurora Paint",
+    "version": 2,
+    "task": "image",
+    "adapter": "openai",
+    "path": "/v2/paint",
+    "edit": "/v2/retouch",
+    "method": "POST",
+    "auth": "bearer",
+    "request": { "model": "engine", "prompt": "description" },
+    "output": { "data": "result.pictures" },
+    "encodes": [],
+    "completion": "asset"
+  },
+  {
+    "id": "aurora-film",
+    "name": "Aurora Film",
+    "version": 2,
+    "task": "video",
+    "adapter": "veo-openai",
+    "path": "/cinema/create",
+    "poll": "/cinema/{taskId}/status",
+    "download": "/cinema/{taskId}/file",
+    "method": "POST",
+    "auth": "bearer",
+    "request": { "model": "engine", "prompt": "description" },
+    "output": { "id": "job.code", "status": "job.state" },
+    "parameters": { "seconds": [5, 10] },
+    "encodes": [],
+    "completion": "poll"
   }
 ]

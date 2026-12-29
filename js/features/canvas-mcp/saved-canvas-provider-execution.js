@@ -1,4 +1,4 @@
-import { protocolCatalog } from '../model-api/index.js';
+import { protocolCatalog, videoTaskProgress } from '../model-api/index.js';
 import { isUncertainDelivery, mediaResponseFailure, parseMediaResponse, savedMediaRequester } from '../execution/provider-access.js';
 import { canUseProviderModel, modelDelivery, resolveProviderSelection } from '../execution/model-runtime.js';
 import { isSeedreamLayerMode } from '../execution/seedream-layers.js';
@@ -9,10 +9,9 @@ import { rememberMediaTask, submittedTasks, taskSession, taskDownload, taskStatu
 import { getPrimaryTextInput } from '../execution/execution-data-utils.js';
 import { buildImageRequestPrompt, createImageRequestPlan } from '../execution/image-request-plan.js';
 import { buildVideoSubmission } from '../execution/media-input-plan.js';
-import { buildOpenAiImageEditFormData } from '../execution/openai-image-edit-form.js';
 import {
     extractAsyncImageResult, extractAsyncImageStatus, extractAsyncImageTaskId, extractImageResult, getEffectiveProtocol,
-    extractVideoResult, extractVideoStatus, extractVideoTaskId, getImageMedia, getResolvedProviderForModel, normalizeModelTaskType, resolveProviderUrl
+    extractVideoTaskId, getImageMedia, getResolvedProviderForModel, normalizeModelTaskType, resolveProviderUrl
 } from '../execution/provider-request-utils.js';
 import { createChatRequestPlan, requestChatCompletion } from '../execution/chat-request-plan.js';
 import { FILE_ATTACHMENTS_PORT, fileAttachmentError, modelFileRejection, prepareModelFileAttachments } from '../execution/model-file-attachments.js';
@@ -143,7 +142,7 @@ export async function generateSavedImages(node, inputs, { state, signal, transpo
     for (let index = 0; index < settings.generationCount; index++) {
         signal?.throwIfAborted();
         const payload = edit
-            ? await buildOpenAiImageEditFormData(body, inputs, model.modelId, value => inlineImage(value))
+            ? await requestPlan.buildEditForm(body, value => inlineImage(value))
             : JSON.stringify(body);
         const response = await providerResponse(requestProvider, { url, method: 'POST', headers: headersFor(!edit),
             body: payload, signal, firstByteTimeoutMs: requestPlan.firstByteTimeoutMs }, attachments);
@@ -219,8 +218,6 @@ async function resolveVideoRequest(node, inputs, { state, model, provider, proto
 async function waitForVideoResult(id, { node, model, provider, protocol, requestProvider, signal }) {
     const url = resolveProviderUrl(provider, model, 'video', { action: 'query', videoId: id });
     const headers = { ...(headersFor()), Accept: 'application/json' };
-    const completed = ['completed', 'succeeded', 'success'];
-    const failed = ['failed', 'error', 'cancelled', 'canceled', 'expired'];
     const polling = taskSession(node, model, provider, signal, 10000, 180);
     for (let attempt = 0; attempt < 180; attempt++) {
         signal?.throwIfAborted();
@@ -231,14 +228,13 @@ async function waitForVideoResult(id, { node, model, provider, protocol, request
             continue;
         }
         const payload = await parseMediaResponse(response, JSON.parse, model);
-        const returnedId = extractVideoTaskId(payload, protocol);
-        if (returnedId && returnedId !== id) throw savedExecutionError('provider_request_failed');
-        const status = extractVideoStatus(payload, protocol);
+        const progress = videoTaskProgress(payload, protocol, id);
+        if (!progress) throw savedExecutionError('provider_request_failed');
+        const { status, result: { url: resultUrl } } = progress;
         taskStatus(node, status);
-        const resultUrl = extractVideoResult(payload, protocol).url;
-        if (failed.includes(status)) throw savedExecutionError('provider_request_failed');
-        if (resultUrl && completed.includes(status)) return { url: resultUrl, headers: {} };
-        if (completed.includes(status)) {
+        if (progress.failed) throw savedExecutionError('provider_request_failed');
+        if (progress.completed) {
+            if (resultUrl) return { url: resultUrl, headers: {} };
             if (!protocolCatalog.get(model.protocolId)?.download) throw savedExecutionError('no_video_in_response');
             return { url: resolveProviderUrl(provider, model, 'video', { action: 'download', videoId: id }), headers: headersFor(false) };
         }

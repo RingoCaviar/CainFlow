@@ -6,7 +6,6 @@ import { buildOpenAiVideoRequest, extractImageResult, resolveProviderUrl } from 
 import { requestMedia } from '../js/features/execution/provider-access.js';
 import { videoParameters } from '../js/features/execution/media-input-plan.js';
 import { createImageRequestPlan } from '../js/features/execution/image-request-plan.js';
-import { buildOpenAiImageEditFormData } from '../js/features/execution/openai-image-edit-form.js';
 import { readImageGenerationSettings } from '../js/nodes/image-generation-settings.js';
 import { previewCutover, commitCutover } from '../js/features/settings/model-cutover.js';
 import { createChatRequestPlan, requestChatCompletion } from '../js/features/execution/chat-request-plan.js';
@@ -189,7 +188,7 @@ async function prepareImageGateway(t, modelId, imagePrompt, settings) {
     const send = async (inputs, overrides = {}) => {
         const options = { model: session.models[0], provider, prompt: imagePrompt, inputs, settings: structuredClone({ ...settings, ...overrides }) };
         const request = createImageRequestPlan(options);
-        const body = request.edit ? await buildOpenAiImageEditFormData(request.buildBody(), inputs, modelId,
+        const body = request.edit ? await request.buildEditForm(request.buildBody(),
             async () => new Blob([png], { type: 'image/png' })) : JSON.stringify(request.buildBody());
         const response = await requestMedia(fetchRef, provider, request.url, 'create', {
             selectedProtocol: options.model.protocolId, method: 'POST', body });

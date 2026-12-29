@@ -1,5 +1,5 @@
 import { createVideoReferences } from './video-references.js';
-import { protocolCatalog, videoRejection } from '../model-api/index.js';
+import { protocolCatalog, videoRejection, videoTaskProgress } from '../model-api/index.js';
 import { recordModelDelivery } from './model-runtime.js';
 import { buildVideoSubmission } from './media-input-plan.js';
 import { parseMediaResponse, requestMedia, checkMediaRejection, isUncertainDelivery } from './provider-access.js';
@@ -14,15 +14,12 @@ import {
     extractAsyncImageResult,
     extractAsyncImageStatus,
     extractAsyncImageTaskId,
-    extractVideoResult,
-    extractVideoStatus,
     extractVideoTaskId,
     getEffectiveProtocol,
     getResolvedProviderForModel,
     getResolvedProviderIdForModel,
     resolveProviderUrl
 } from './provider-request-utils.js';
-import { getPrimaryTextInput } from './execution-data-utils.js';
 import { escapeHtml } from '../../core/common-utils.js';
 import { showVideoBlob } from '../media/video/web-video.js';
 import { getVideoResultSource, hasDeliveredVideo } from '../media/video/video-result-persistence.js';
@@ -141,9 +138,8 @@ export function createAsyncMediaExecutionApi({
         if (!response.ok) { await response.body?.cancel(); return; }
         const result = await parseMediaResponse(response, JSON.parse, modelCfg);
         const protocol = getEffectiveProtocol(modelCfg, apiCfg);
-        if (extractVideoTaskId(result, protocol) !== item.id ||
-            !['completed', 'succeeded', 'success'].includes(extractVideoStatus(result, protocol))) return;
-        return extractVideoResult(result, protocol).url;
+        const progress = videoTaskProgress(result, protocol, item.id);
+        if (progress?.id === item.id && progress.completed) return progress.result.url;
     }
 
     function recordProviderNodeRequest(node, apiCfg, modelCfg, url, responseOrOptions = {}, options = {}) {
@@ -512,12 +508,11 @@ export function createAsyncMediaExecutionApi({
             });
             if (!pollResult) continue;
             const { result } = pollResult;
-            const returnedId = extractVideoTaskId(result, protocol);
-            if (returnedId && returnedId !== videoId) throw new Error('视频查询返回的任务 ID 与原任务不匹配。');
-            const status = extractVideoStatus(result, protocol);
+            const progress = videoTaskProgress(result, protocol, videoId);
+            if (!progress) throw new Error('视频查询返回的任务 ID 与原任务不匹配。');
+            const { status, result: extracted } = progress;
             received();
             taskStatus(node, status);
-            const extracted = extractVideoResult(result, protocol);
             const videoUrlMeta = classifyVideoUrlForLog(extracted.url);
 
             const pollingStatus = formatVideoPollingStatus({
@@ -533,13 +528,11 @@ export function createAsyncMediaExecutionApi({
                 onNodeResultUpdated(node.id);
             }
 
-            const completedStatuses = ['completed', 'succeeded', 'success'];
-            const failedStatuses = ['failed', 'error', 'cancelled', 'canceled', 'expired'];
-            if (failedStatuses.includes(status)) {
+            if (progress.failed) {
                 throw videoRejection(result, prompt)
                     ?? Object.assign(new Error(`视频生成失败，当前状态为 ${status}`), { videoTaskFailed: true });
             }
-            if (completedStatuses.includes(status)) {
+            if (progress.completed) {
                 let finalUrl = extracted.url;
                 if (finalUrl) {
                     addLog('info', `视频结果链接: ${modelCfg.name} (${attempt}/${maxAttempts})`, `已识别为${videoUrlMeta.label}`, {
@@ -564,7 +557,7 @@ export function createAsyncMediaExecutionApi({
                         status,
                         statusText: `视频生成完成（任务 ${videoId}）`,
                         prompt,
-                        statusUpdateTime: String(result?.status_update_time || result?.data?.status_update_time || '').trim()
+                        statusUpdateTime: progress.statusUpdateTime
                     };
                 }
                 return {
@@ -573,7 +566,7 @@ export function createAsyncMediaExecutionApi({
                     status,
                     statusText: `视频生成完成（任务 ${videoId}）`,
                     prompt,
-                    statusUpdateTime: String(result?.status_update_time || result?.data?.status_update_time || '').trim()
+                    statusUpdateTime: progress.statusUpdateTime
                 };
             }
 

@@ -7,22 +7,7 @@ import { TransportError } from './transport/frames.js';
 import { builtinAdapters, mappedAdapter } from './adapters/catalog.js';
 import { protocolCatalog } from './protocols/catalog.js';
 import { summarizeSearch } from './responses/search.js';
-import { videoRejection, videoRejectionDetails } from './responses/video-rejection.js';
-import { createWebMediaTransport } from './transport/web-media.js';
-
-function publicVideoRejection(text) {
-    const failure = videoRejection(text);
-    const report = videoRejectionDetails(failure);
-    if (!report) return;
-    const { providerCode, parameter, requestId } = report;
-    return { error: { message: failure.message, code: providerCode, param: parameter, request_id: requestId } };
-}
-
-export const webMediaTransport = createWebMediaTransport(plan => {
-    if (['create', 'poll'].includes(plan.body.operation) && protocolCatalog.get(plan.protocolId)?.task === 'video') {
-        return publicVideoRejection;
-    }
-});
+import { videoRejection } from './responses/video-rejection.js';
 
 export function publicRejection(body) {
     const message = body?.error?.message ?? body?.message;
@@ -47,7 +32,6 @@ async function refusalReason(response) {
     try { return publicRejection(await response.json()); }
     catch { return undefined; }
 }
-
 
 // One outstanding event at most. A slow consumer stops the next transport read.
 async function* eventsFrom(start) {

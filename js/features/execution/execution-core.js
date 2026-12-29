@@ -16,13 +16,9 @@ import { applyImageSaveMediaState, resolveImagePreviewInputState } from '../medi
  * 提供工作流执行所需的核心能力，包括拓扑排序、节点执行和运行时错误处理。
  */
 import {
-    buildDoubaoVideoRequest,
-    buildOpenAiVideoRequest,
-    buildUnifiedVideoRequest,
     extractImageResult,
     getEffectiveProtocol,
     getImageMedia,
-    getOpenAiReferenceImages,
     getResolvedProviderForModel,
     getResolvedProviderIdForModel,
     resolveProviderUrl
@@ -35,7 +31,7 @@ import { isSeedreamMultiResult } from './seedream-groups.js';
 import { imageVariantId, seedreamResultMetadata } from './seedream.js';
 import { buildImageRequestPrompt, createImageRequestPlan } from './image-request-plan.js';
 import { capturePreviewVersion, readImagePreviewReferences } from './image-preview-references.js';
-import { buildVideoSubmission, videoParameters } from './media-input-plan.js';
+import { buildVideoSubmission } from './media-input-plan.js';
 import { resolveCommerceImageGenerationSettings } from './commerce-run-preflight.js';
 import { getOpenAiImageCapabilities } from './openai-image-capabilities.js';
 import { createChatRequestPlan, requestChatCompletion } from './chat-request-plan.js';
@@ -70,7 +66,6 @@ import { readColorResetConfig } from '../media/color-reset-config.js';
 import { getNodeImageResultPersistence, IMAGE_RESULT_PERSISTENCE } from '../../nodes/registry.js';
 import { resolveWorkflowExecutionPlan } from './workflow-execution-plan.js';
 import { isNodeBypassed, isNodeDisabled, isNodeFrozen, resolveBypassUpstreamEdge } from '../../nodes/execution-mode.js';
-import { buildOpenAiImageEditFormData, getOpenAiImageEditFields } from './openai-image-edit-form.js';
 import { sanitizeRequestUrl } from '../../services/api-client.js';
 import {
     analyzeCommerceImageSetProduct,
@@ -1717,60 +1712,31 @@ export function createExecutionCoreApi({
         const prompt = appendReferenceDescriptions(userPrompt, state, id);
         return withRequestMentions(node, inputs, [prompt, systemPrompt], ({ inputs, prompts }) => {
             const [user, system] = prompts;
-            return renderVideoGenerateRequestPreview(node, inputs, system ? system + '\n' + user : user, { modelCfg, apiCfg, protocol, declaredProtocol });
+            return renderVideoGenerateRequestPreview(node, inputs, system ? system + '\n' + user : user, { modelCfg, apiCfg, protocol });
         }, { videoPorts });
     }
 
-    function renderVideoGenerateRequestPreview(node, inputs, prompt, { modelCfg, apiCfg, protocol, declaredProtocol }) {
+    function renderVideoGenerateRequestPreview(node, inputs, prompt, { modelCfg, apiCfg, protocol }) {
         const { id } = node;
-        if (modelCfg.providerModelId) {
-            return { nodeId: id, nodeType: node.type, model: modelCfg.name || modelCfg.modelId,
-                provider: apiCfg.name || apiCfg.id || '', method: 'POST', contentType: 'application/json',
-                url: resolveProviderUrl(apiCfg, modelCfg, 'video', { action: 'create' }),
-                requestBody: buildVideoSubmission({ model: modelCfg, provider: apiCfg, prompt, inputs, settings: node.data || {}, preview: true }) };
-        }
-        const protocolParams = videoParameters({ model: modelCfg, provider: apiCfg, prompt, inputs, settings: node.data || {} });
-        const aspect = protocolParams.size || protocolParams.aspect_ratio || protocolParams.aspect
-            || documentRef.getElementById(`${id}-aspect`)?.value || '16:9';
-        const useVideoSizeParam = protocolParams.size !== undefined || documentRef.getElementById(`${id}-use-size-param`)?.checked === true;
-        const useSizeParam = (protocol === 'veo-unified' || protocol === 'veo-openai') && useVideoSizeParam;
-        const videoDuration = protocolParams.duration ?? '';
-        const videoLoop = protocolParams.loop === true;
-        const requestBody = protocol === 'veo-openai'
-            ? buildOpenAiVideoRequest({ modelCfg, prompt, aspectRatio: aspect, useSizeParam, duration: videoDuration, loop: videoLoop, inputs })
-            : (protocol === 'doubao-video'
-                ? buildDoubaoVideoRequest({
-                    modelCfg,
-                    prompt,
-                    aspectRatio: aspect,
-                    resolution: protocolParams.resolution ?? documentRef.getElementById(`${id}-doubao-resolution`)?.value ?? '',
-                    duration: protocolParams.duration ?? documentRef.getElementById(`${id}-doubao-duration`)?.value ?? '',
-                    cameraFixed: protocolParams.camera_fixed ?? (documentRef.getElementById(`${id}-doubao-camera-fixed`)?.checked === true),
-                    generateAudio: protocolParams.generate_audio ?? (documentRef.getElementById(`${id}-doubao-generate-audio`)?.checked === true),
-                    watermark: protocolParams.watermark ?? (documentRef.getElementById(`${id}-doubao-watermark`)?.checked === true),
-                    seed: protocolParams.seed ?? documentRef.getElementById(`${id}-doubao-seed`)?.value ?? '',
-                    inputs
-                })
-                : buildUnifiedVideoRequest({
-                    modelCfg,
-                    prompt,
-                    aspectRatio: aspect,
-                    useSizeParam,
-                    duration: videoDuration,
-                    loop: videoLoop,
-                    enhancePrompt: protocolParams.enhance_prompt ?? (documentRef.getElementById(`${id}-enhance-prompt`)?.checked === true),
-                    enableUpsample: protocolParams.enable_upsample ?? (documentRef.getElementById(`${id}-enable-upsample`)?.checked === true),
-                    inputs
-                }));
+        const control = name => documentRef.getElementById(id + '-' + name);
+        const legacyControls = modelCfg.providerModelId ? undefined : {
+            aspect: control('aspect')?.value,
+            useSizeParam: control('use-size-param')?.checked,
+            resolution: control('doubao-resolution')?.value,
+            duration: control('doubao-duration')?.value,
+            cameraFixed: control('doubao-camera-fixed')?.checked,
+            generateAudio: control('doubao-generate-audio')?.checked,
+            watermark: control('doubao-watermark')?.checked,
+            seed: control('doubao-seed')?.value,
+            enhancePrompt: control('enhance-prompt')?.checked,
+            enableUpsample: control('enable-upsample')?.checked
+        };
+        const requestBody = buildVideoSubmission({ model: modelCfg, provider: apiCfg, prompt, inputs,
+            settings: node.data || {}, preview: true, protocol, legacyControls });
         return {
-            nodeId: id,
-            nodeType: node.type,
-            model: modelCfg.name || modelCfg.modelId,
-            provider: apiCfg.name || apiCfg.id || '',
-            method: 'POST',
-            url: resolveProviderUrl(apiCfg, modelCfg, 'video', { action: 'create' }),
-            contentType: 'application/json',
-            requestBody
+            nodeId: id, nodeType: node.type, model: modelCfg.name || modelCfg.modelId,
+            provider: apiCfg.name || apiCfg.id || '', method: 'POST', contentType: 'application/json',
+            url: resolveProviderUrl(apiCfg, modelCfg, 'video', { action: 'create' }), requestBody
         };
     }
 
@@ -1879,19 +1845,6 @@ export function createExecutionCoreApi({
         if (isInlineImageData(value)) return dataURLtoBlob(value);
         if (isRemoteImageUrl(value)) return downloadGeneratedImage(value, signal);
         throw new Error('OpenAI 兼容图片编辑只支持 data URL 或 HTTP(S) 参考图');
-    }
-
-    function getOpenAiImageRequestLogBody(requestBody, inputs, modelId) {
-        const referenceImages = getOpenAiReferenceImages(inputs);
-        const guideField = requestBody.markup?.data ? 'markup' : requestBody.mask?.data ? 'mask' : '';
-        const guide = requestBody[guideField];
-        if (referenceImages.length === 0 && !guideField) return requestBody;
-        const guideSize = guideField === 'mask' ? `, ${guide.size || 0} bytes` : '';
-        return {
-            ...getOpenAiImageEditFields(requestBody, modelId),
-            image: `[${referenceImages.length} reference image file(s)]`,
-            ...(guideField ? { [guideField]: `[${guideField} file: ${guide.name || guideField + '.png'}${guideSize}]` } : {})
-        };
     }
 
     const asyncMediaExecution = createAsyncMediaExecutionApi({
@@ -2829,10 +2782,10 @@ export function createExecutionCoreApi({
                             );
 
                             const requestPayload = isOpenAiImageEdit
-                                ? await buildOpenAiImageEditFormData(requestBody, inputs, modelCfg.modelId, value => getReferenceImageBlob(value, signal))
+                                ? await requestPlan.buildEditForm(requestBody, value => getReferenceImageBlob(value, signal))
                                 : JSON.stringify(requestBody);
                             const loggedRequestBody = attachments.length ? { attachments: previewFileAttachments(attachments) } : isOpenAiImageEdit
-                                ? getOpenAiImageRequestLogBody(requestBody, inputs, modelCfg.modelId)
+                                ? requestPlan.describeEdit(requestBody)
                                 : requestBody;
                             if (prepared) {
                                 finishRequestLog = prepared.startRequestLog({
@@ -3003,10 +2956,10 @@ export function createExecutionCoreApi({
                     );
 
                     const requestPayload = isOpenAiImageEdit
-                        ? await buildOpenAiImageEditFormData(requestBody, inputs, modelCfg.modelId, value => getReferenceImageBlob(value, signal))
+                        ? await requestPlan.buildEditForm(requestBody, value => getReferenceImageBlob(value, signal))
                         : JSON.stringify(requestBody);
                     const loggedRequestBody = attachments.length ? { attachments: previewFileAttachments(attachments) } : isOpenAiImageEdit
-                        ? getOpenAiImageRequestLogBody(requestBody, inputs, modelCfg.modelId)
+                        ? requestPlan.describeEdit(requestBody)
                         : requestBody;
                     logRequestToPanel(
                         generationCount > 1
