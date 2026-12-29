@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { withAppBrowser, reloadAppBrowser } from './helpers/model-browser.mjs';
 import { withAppBrowser as withDesktop } from './helpers/app-browser.mjs';
+import { withSite } from './helpers/web-site.mjs';
+import { setupImageProvider } from './helpers/web-image-workflow.mjs';
 import { createServer } from 'node:http';
 
 test('a Google-configured relay merges both catalogs and adds a chat model', {
@@ -78,6 +80,38 @@ test('Agent context settings default to no compression and retain threshold, mod
     });
 });
 
+async function checkConnectionFields({ evaluate, waitFor }) {
+    await waitFor("!!document.querySelector('#provider-connection .object-storage input[name=bucket]')");
+    const fields = await evaluate("[...document.querySelectorAll('#provider-connection .provider-fields input')].map(input=>input.labels[0].textContent.trim())");
+    assert.deepEqual(fields, ['供应商名称', '服务地址', 'API 密钥']);
+    const storage = "document.querySelector('#provider-connection .object-storage')";
+    assert.equal(await evaluate(storage + '.open'), false);
+    await evaluate(storage + ".querySelector('summary').click()");
+    await waitFor(storage + ".querySelector('input[name=bucket]:enabled')?.checkVisibility()");
+    const credentials = await evaluate(`[...${storage}.querySelectorAll('input[type=password]')]
+        .filter(field => field.checkVisibility() && !field.disabled).map(field => field.name)`);
+    assert.deepEqual(credentials, ['accessKey', 'secretKey', 'token']);
+}
+
+test('Web keeps connection fields separate from optional storage and key persistence', { timeout: 30000 }, async () => {
+    await withSite('/preview/', async app => {
+        await setupImageProvider(app, 'https://controlled.test/v1', 'fixture');
+        await app.click('#btn-settings');
+        await checkConnectionFields(app);
+        const provider = '#provider-connection #remember-provider-key';
+        const storage = '#provider-connection .object-storage [name=remember]';
+        const remembered = () => app.evaluate(`['${provider}', '${storage}'].map(selector =>
+            document.querySelector(selector + ':enabled')?.checked)`);
+        assert.deepEqual(await remembered(), [true, true]);
+        await app.click(storage);
+        assert.deepEqual(await remembered(), [true, false]);
+        await app.click(storage);
+        await app.click(provider);
+        await app.waitFor("document.querySelector('#remember-provider-key:enabled') != null");
+        assert.deepEqual(await remembered(), [false, true]);
+    });
+});
+
 test('keyboard disclosure and editing provider and model names preserve identity after restart', {
     timeout: 60000, skip: process.platform !== 'win32'
 }, async () => {
@@ -92,8 +126,7 @@ test('keyboard disclosure and editing provider and model names preserve identity
     }, async app => {
         await app.evaluate("document.getElementById('btn-settings').click()");
         assert.equal(await app.evaluate("document.querySelector('#settings-api-guide,#btn-check-model-config,#settings-api-status')"), null);
-        const fields = await app.evaluate("[...document.querySelectorAll('#provider-connection input')].map(input=>input.labels[0].textContent.trim())");
-        assert.deepEqual(fields, ['供应商名称', '服务地址', 'API 密钥']);
+        await checkConnectionFields(app);
         await app.evaluate("document.querySelector('.key-replace').click()");
         await app.evaluate(`(() => {
             const name = document.querySelector('#provider-connection [data-field=name]');

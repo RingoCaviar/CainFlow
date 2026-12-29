@@ -42,15 +42,22 @@ export async function setupImageWorkflow(app, endpoint, key, options) {
     await waitFor('document.querySelector("#toolbar-workflow-name").textContent === "Image" && document.querySelector("#workflow-name-dialog").classList.contains("hidden")');
 }
 
-export async function importCanvas({evaluate, waitFor, click}) {
+function defaultImageCanvas() {
+    const nodes = [{id:'gen',type:'ImageGenerate',prompt:'Example',x:450,y:100},
+        {id:'source',type:'ImageImport',x:20,y:100}, {id:'sink',type:'ImagePreview',x:950,y:100}];
+    const connections = [{id:'ref',type:'image',from:{nodeId:'source',port:'image'},to:{nodeId:'gen',port:'referenceImages'}},
+        {id:'out',type:'image',from:{nodeId:'gen',port:'image'},to:{nodeId:'sink',port:'image'}}];
+    return { nodes, connections };
+}
+
+export async function importCanvas({ evaluate, waitFor, click }, { nodes, connections = [] } = defaultImageCanvas()) {
+    const generator = nodes.find(node => node.type === 'ImageGenerate');
+    if (!generator) throw new Error('Image workflow fixture requires an ImageGenerate node');
     await evaluate(`(() => {
         const source = document.querySelector('#import-file');
         const files = new DataTransfer();
-        const nodes = [{id:'gen',type:'ImageGenerate',prompt:'Example',x:450,y:100},
-            {id:'source',type:'ImageImport',x:20,y:100}, {id:'sink',type:'ImagePreview',x:950,y:100}];
-        const connections = [{id:'ref',type:'image',from:{nodeId:'source',port:'image'},to:{nodeId:'gen',port:'referenceImages'}},
-            {id:'out',type:'image',from:{nodeId:'gen',port:'image'},to:{nodeId:'sink',port:'image'}}];
-        files.items.add(new File([JSON.stringify({nodes,connections})], 'image.json', { type: 'application/json' }));
+        const canvas = ${JSON.stringify({ nodes, connections })};
+        files.items.add(new File([JSON.stringify(canvas)], 'image.json', { type: 'application/json' }));
         source.files = files.files;
         source.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
@@ -58,9 +65,10 @@ export async function importCanvas({evaluate, waitFor, click}) {
     await waitFor(confirm + ' !== null');
     await evaluate(confirm + '.click()');
     await waitFor('document.body.innerText.includes("导入成功")');
-    await click('#gen-model-picker summary');
-    await click('#gen-model-picker [data-site]');
-    await click('#gen-model-picker [data-choice]');
+    const picker = '#' + generator.id + '-model-picker';
+    await click(picker + ' summary');
+    await click(picker + ' [data-site]');
+    await click(picker + ' [data-choice]');
 }
 
 export const state = `(async () => {

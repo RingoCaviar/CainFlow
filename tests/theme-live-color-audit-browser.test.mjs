@@ -4,7 +4,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withAppBrowser, delay } from './helpers/app-browser.mjs';
 import { parseColor, composite, contrastRatio } from './helpers/browser-theme-fixture.mjs';
-
+import { withSite } from './helpers/web-site.mjs';
+import { setupImageProvider } from './helpers/web-image-workflow.mjs';
 import { themes } from './helpers/theme-audit-fixture.mjs';
 
 const session = { autoCheckUpdatesOnLoad: false, models: [{ id: 'chat', modelId: 'test', name: '受控对话', protocol: 'openai', taskType: 'chat', providerIds: ['p'] }], providers: [{ id: 'p', name: 'Controlled', endpoint: 'https://controlled.test/v1', apikey: 'test' }] };
@@ -15,32 +16,71 @@ async function capture(send, name) {
     await writeFile(join(process.env.CAINFLOW_QA_SCREENSHOT_DIR, `${name}.png`), Buffer.from(shot.data, 'base64'));
 }
 
+function readColors(evaluate, selector) {
+    return evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})]
+        .filter(e => e.getClientRects().length && !e.matches('[type=checkbox], [type=radio], :disabled'))
+        .map(e => {
+            const s = getComputedStyle(e), backgrounds = [];
+            for (let p = e; p; p = p.parentElement) backgrounds.push(getComputedStyle(p).backgroundColor);
+            return { label: e.dataset.field || e.name || e.id || e.className || e.tagName, color: s.color, backgrounds,
+                selectedMention: e.matches('.image-mention-option[aria-selected=true]'),
+                outline: s.outlineStyle, outlineColor: s.outlineColor };
+        })`);
+}
+
+function checkContrast(rows, theme, area, failures) {
+    for (const row of rows) {
+        let bg = [255,255,255,1];
+        for (const color of row.backgrounds.toReversed()) bg = composite(parseColor(color), bg);
+        const ratio = contrastRatio(composite(parseColor(row.color), bg), bg);
+        if (ratio < 4.5) failures.push(`${theme} ${area} ${row.label}: text contrast ${ratio.toFixed(2)}`);
+    }
+}
+
+async function auditProvider({ evaluate, send, waitFor }, failures, prefix = '') {
+    await send('Emulation.setDeviceMetricsOverride', { width: 1700, height: 1000, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`document.getElementById('btn-settings').dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true}));`);
+    assert.equal(await evaluate("document.getElementById('btn-open-protocol-dev')"), null);
+    await waitFor(`Boolean(document.querySelector('.provider-model .card-header'))`);
+    await evaluate(`document.querySelector('.provider-model .card-header').click()`);
+    await waitFor(`Boolean(document.querySelector('.provider-model select'))`);
+    // Collapsed details can retain pre-switch colors until the controls are rendered.
+    await waitFor("!!document.querySelector('#provider-connection .object-storage:not([open]) summary')");
+    await evaluate("document.querySelector('#provider-connection .object-storage summary').click()");
+    await waitFor("document.querySelector('.object-storage[open] input[name=bucket]:enabled')?.checkVisibility()");
+    for (const theme of themes) {
+        await evaluate(`document.documentElement.dataset.appTheme='${theme}'; getComputedStyle(document.querySelector('.provider-model input')).backgroundColor`);
+        await waitFor(`!document.querySelector('.provider-workspace').getAnimations({subtree:true})
+            .some(animation => animation instanceof CSSTransition && (animation.pending || animation.playState === 'running'))`);
+        const connection = await readColors(evaluate,
+            '#provider-connection :is(input, label, select, button, summary, p, small, [role=status], [data-bucket-label])');
+        const model = await readColors(evaluate,
+            '.provider-model :is(button, input, select, small), .provider-capability label');
+        for (const field of ['name', 'endpoint', 'apikey', 'bucket', 'accessKey', 'secretKey']) {
+            assert.ok(connection.some(row => row.label === field), `${theme} includes ${field}`);
+        }
+        assert.ok(model.length, `${theme} includes model controls`);
+        checkContrast(connection, theme, 'connection', failures);
+        checkContrast(model, theme, 'model', failures);
+        await capture(send, `${prefix}provider-${theme}`);
+    }
+}
+
 test('dynamic Agent and provider surfaces remain readable across seven live theme switches', { timeout: 60000 }, async () => {
     const withMention = { ...session, nodes: [{ id: 'mention-node', type: 'ImageImport', customTitle: '参考图片', x: 20, y: 60 }], connections: [] };
     await withAppBrowser(withMention, async ({ evaluate, send, waitFor }) => {
         const failures = [];
-        await evaluate(`(() => { window.readColors = selector => [...document.querySelectorAll(selector)].filter(e => e.getClientRects().length && !e.matches('[type=checkbox], [type=radio], :disabled')).map(e => {
-            const s=getComputedStyle(e), backgrounds=[];
-            for(let p=e;p;p=p.parentElement) backgrounds.push(getComputedStyle(p).backgroundColor);
-            return { label:e.className || e.id, text:e.textContent.slice(0,50), color:s.color, backgrounds, image:s.backgroundImage, outline:s.outlineStyle, outlineColor:s.outlineColor };
-        }); document.getElementById('btn-prompt-agent').click(); document.getElementById('prompt-agent-panel').style.width='300px';
+        await evaluate(`(() => { document.getElementById('btn-prompt-agent').click(); document.getElementById('prompt-agent-panel').style.width='300px';
         const input=document.getElementById('prompt-agent-input'); input.value='@'; input.setSelectionRange(1,1); input.dispatchEvent(new Event('input',{bubbles:true}));
         document.querySelector('.image-mention-picker [data-mention-mode=extra]').click(); })()`);
         await waitFor(`Boolean(document.querySelector('.image-mention-option[aria-selected=true]'))`);
-        const check = (rows, theme, area) => {
-            for (const row of rows) {
-                let bg = [255,255,255,1];
-                for (const color of row.backgrounds.toReversed()) bg = composite(parseColor(color), bg);
-                const ratio = contrastRatio(composite(parseColor(row.color), bg), bg);
-                if (ratio < 4.5) failures.push(`${theme} ${area} ${row.label}: text contrast ${ratio.toFixed(2)}`);
-            }
-        };
         for (const theme of themes) {
             await evaluate(`document.documentElement.dataset.appTheme='${theme}'`); await delay(250);
-            const rows = await evaluate(`readColors('.image-mention-picker, .image-mention-option[aria-selected=true], .image-mention-name, .image-mention-source, .image-mention-modes button')`);
-            check(rows.slice(1), theme, 'mentions');
+            const rows = await readColors(evaluate, '.image-mention-picker, .image-mention-option[aria-selected=true], .image-mention-name, .image-mention-source, .image-mention-modes button');
+            checkContrast(rows.slice(1), theme, 'mentions', failures);
             if (parseColor(rows[0].backgrounds[0])[3] !== 1) failures.push(`${theme} mentions surface must be opaque`);
-            const selected = rows.find(row => row.label === 'image-mention-option');
+            const selected = rows.find(row => row.selectedMention);
+            assert.ok(selected, `${theme} shows the selected image mention`);
             if (selected.outline === 'none') failures.push(`${theme} mention selection has no visible indicator`);
             let selectedBackground=[255,255,255,1];
             for(const color of selected.backgrounds.toReversed()) selectedBackground=composite(parseColor(color),selectedBackground);
@@ -53,25 +93,21 @@ test('dynamic Agent and provider surfaces remain readable across seven live them
         await waitFor(`Boolean(document.querySelector('.prompt-agent-model-menu'))`);
         for(const theme of themes) {
             await evaluate(`document.documentElement.dataset.appTheme='${theme}'`);await delay(250);
-            const rows=await evaluate(`readColors('.prompt-agent-model-option')`);
-            assert.ok(rows.length);check(rows,theme,'model menu');
+            const rows = await readColors(evaluate, '.prompt-agent-model-option');
+            assert.ok(rows.length);checkContrast(rows, theme, 'model menu', failures);
             assert.ok(await evaluate(`(()=>{const m=document.querySelector('.prompt-agent-model-menu'),r=m.getBoundingClientRect(),b=m.querySelector('button'),s=b.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight&&b.contains(document.elementFromPoint(s.x+s.width/2,s.y+s.height/2));})()`));
             await capture(send, `model-narrow-${theme}`);
         }
-        await send('Emulation.setDeviceMetricsOverride', { width: 1700, height: 1000, deviceScaleFactor: 1, mobile: false });
-        await evaluate(`document.getElementById('btn-settings').dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true}));`);
-        assert.equal(await evaluate("document.getElementById('btn-open-protocol-dev')"), null);
-        await waitFor(`Boolean(document.querySelector('.provider-model .card-header'))`);
-        await evaluate(`document.querySelector('.provider-model .card-header').click()`);
-        await waitFor(`Boolean(document.querySelector('.provider-model select'))`);
-        for (const theme of themes) {
-            await evaluate(`document.documentElement.dataset.appTheme='${theme}'; getComputedStyle(document.querySelector('.provider-model input')).backgroundColor`);
-            await waitFor(`!document.querySelector('.provider-workspace').getAnimations({subtree:true})
-                .some(animation => animation instanceof CSSTransition && (animation.pending || animation.playState === 'running'))`);
-            const rows=await evaluate(`readColors('#provider-connection input, #provider-connection label, .provider-model button, .provider-model input, .provider-model select, .provider-capability label, .provider-model small')`);
-            assert.ok(rows.length>5);check(rows, theme, 'provider');
-            await capture(send, `provider-${theme}`);
-        }
+        await auditProvider({ evaluate, send, waitFor }, failures);
+        assert.deepEqual([...new Set(failures)], []);
+    });
+});
+
+test('Web provider and expanded storage fields remain readable across seven live theme switches', { timeout: 45000 }, async () => {
+    await withSite('/preview/', async app => {
+        await setupImageProvider(app, 'https://controlled.test/v1', 'fixture');
+        const failures = [];
+        await auditProvider(app, failures, 'web-');
         assert.deepEqual([...new Set(failures)], []);
     });
 });

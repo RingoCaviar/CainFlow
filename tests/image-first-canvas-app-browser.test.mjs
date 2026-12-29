@@ -5,6 +5,8 @@ import { withAppBrowser, reloadAppBrowser, waitForAutosave } from './helpers/app
 import { withAppBrowser as withModelBrowser } from './helpers/model-browser.mjs';
 import { key, nativeClick as hitControl } from './helpers/image-first-integrated-fixture.mjs';
 import { composite, contrastRatio } from './helpers/browser-theme-fixture.mjs';
+import { withSite } from './helpers/web-site.mjs';
+import { setupImageWorkflow, importCanvas } from './helpers/web-image-workflow.mjs';
 
 const session = {
     autoCheckUpdatesOnLoad: false,
@@ -661,68 +663,95 @@ test('parameter run reuses an unfixed upstream text reply as its effective promp
     });
 });
 
+const tallCard = { ...session.nodes[0], height: 486, userResized: true, textareaHeights: { prompt: 400 } };
+
 test('prompt grows up to six lines, yields lines in a tight editor, then scrolls until manually resized', { timeout: 30000 }, async () => {
-    // Leave room for the upcoming cancel control and status row, but not six prompt lines.
-    const tallCard = { ...session.nodes[0], height: 486, userResized: true, textareaHeights: { prompt: 400 } };
-    await withAppBrowser({ ...session, nodes: [tallCard] }, async app => {
-        await app.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
-        await openNode(app, 'editor-first');
-        const measures = [];
-        const measure = async () => {
-            await app.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
-            return app.evaluate("(()=>{const p=document.getElementById('editor-first-prompt'),s=getComputedStyle(p);return {h:p.offsetHeight,line:parseFloat(s.lineHeight),extra:parseFloat(s.paddingTop)+parseFloat(s.paddingBottom)+parseFloat(s.borderTopWidth)+parseFloat(s.borderBottomWidth),scroll:p.scrollHeight,client:p.clientHeight}})()");
-        };
-        for (const lines of [1, 4, 12, 20, 1]) {
-            await changeField(app, 'editor-first-prompt', Array(lines).fill('short line').join('\n'));
-            measures.push(await measure());
-        }
-        assert.ok(Math.abs(measures[0].h-(measures[0].line*2+measures[0].extra))<=2, JSON.stringify(measures));
-        assert.ok(measures[1].h>measures[0].h);
-        const minimum = measures[2].line*2+measures[2].extra;
-        const maximum = measures[2].line*6+measures[2].extra;
-        assert.ok(measures[2].h>=minimum-2, 'the auto-sized prompt never gives up its two-line minimum');
-        assert.ok(measures[2].h<maximum-2, 'a tight editor gives up prompt lines to keep its fixed actions in view');
-        assert.equal(measures[2].h, measures[3].h);
-        assert.ok(measures[3].scroll>measures[3].client);
-        assert.equal(measures[4].h, measures[0].h);
+    await withAppBrowser({ ...session, nodes: [tallCard] }, checkPromptSizing);
+});
 
-        await app.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 820, deviceScaleFactor: 1, mobile: false });
-        await changeField(app, 'editor-first-prompt', Array(12).fill('short line').join('\n'));
-        const roomy = await measure();
-        assert.ok(Math.abs(roomy.h-maximum)<=2, `a roomy editor caps the auto-sized prompt at six lines: ${JSON.stringify(roomy)}`);
-        assert.ok(roomy.scroll>roomy.client, 'long text scrolls at the six-line ceiling');
-        assert.ok(await app.evaluate(`(() => {
-            const box = document.getElementById('image-parameter-panel').getBoundingClientRect();
-            const nav = document.getElementById('canvas-navigation').getBoundingClientRect();
-            return box.right < nav.left && box.bottom > nav.top - 8 && box.bottom <= innerHeight - 11;
-        })()`), 'the prompt can use the free space to the left of the canvas controls');
-
-        await app.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 1200, deviceScaleFactor: 1, mobile: false });
-        const grip = await app.evaluate(`(async () => {
-            const input = document.getElementById('editor-first-prompt');
-            input.scrollIntoView({ block: 'center' });
-            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-            const { right, bottom } = input.getBoundingClientRect();
-            return { x: right - 5, y: bottom - 5 };
-        })()`);
-        await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...grip });
-        await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...grip, button: 'left', buttons: 1, clickCount: 1 });
-        const end = { x: grip.x, y: grip.y + 72 };
-        await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...end, button: 'left', buttons: 1 });
-        await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...end, button: 'left', buttons: 0, clickCount: 1 });
-        const height = "document.getElementById('editor-first-prompt').offsetHeight";
-        await app.waitFor(`${height} > ${roomy.h + 30}`);
-        const manualHeight = await app.evaluate(height);
-        await changeField(app, 'editor-first-prompt', 'short prompt after the drag');
-        await app.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
-        assert.equal(await app.evaluate(height), manualHeight, 'continuing to edit keeps the dragged height');
-        await app.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
-        assert.equal((await measure()).h, manualHeight, 'a tight editor preserves the manual height');
-        await app.evaluate("document.getElementById('editor-first-prompt').style.removeProperty('height')");
-        assert.equal((await measure()).h, measures[0].h, 'clearing the height restores automatic sizing');
-        assert.equal(await app.evaluate("document.querySelector('#image-parameter-panel [data-image-generation-dirty]')"), null);
+test('Web prompt respects the same auto-sizing and manual resize limits', { timeout: 45000 }, async () => {
+    await withSite('/preview/', async app => {
+        await setupImageWorkflow(app, 'https://controlled.test/v1', 'fixture');
+        const { apiConfigId, providerId, ...node } = tallCard;
+        await importCanvas(app, { nodes: [node] });
+        // Web centers imported workflows. Match the saved Local card position.
+        await app.drag('#editor-first', { x: node.x + node.width / 2, y: node.y + node.height / 2 });
+        await checkPromptSizing(app);
     });
 });
+
+async function checkPromptSizing(app) {
+    // A wider viewport lets the editor move beside the card and fit all six lines.
+    const tightViewport = { width: 740, height: 760, deviceScaleFactor: 1, mobile: false };
+    await app.send('Emulation.setDeviceMetricsOverride', tightViewport);
+    await openNode(app, 'editor-first');
+    const measures = [];
+    const measure = async () => {
+        await app.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+        return app.evaluate("(()=>{const p=document.getElementById('editor-first-prompt'),s=getComputedStyle(p);return {h:p.offsetHeight,line:parseFloat(s.lineHeight),extra:parseFloat(s.paddingTop)+parseFloat(s.paddingBottom)+parseFloat(s.borderTopWidth)+parseFloat(s.borderBottomWidth),scroll:p.scrollHeight,client:p.clientHeight}})()");
+    };
+    for (const lines of [1, 4, 12, 20, 1]) {
+        await changeField(app, 'editor-first-prompt', Array(lines).fill('short line').join('\n'));
+        measures.push(await measure());
+        if (lines >= 12) {
+            await app.waitFor(`(() => {
+                const card = document.getElementById('editor-first').getBoundingClientRect();
+                const panel = document.getElementById('image-parameter-panel');
+                const box = panel.getBoundingClientRect();
+                const run = panel.querySelector('[data-parameter-action=generate]');
+                const button = run.getBoundingClientRect();
+                return box.top >= card.bottom && box.bottom <= innerHeight
+                    && button.top >= box.top && button.bottom <= box.bottom
+                    && run.contains(document.elementFromPoint(button.x + button.width / 2, button.y + button.height / 2));
+            })()`);
+        }
+    }
+    assert.ok(Math.abs(measures[0].h-(measures[0].line*2+measures[0].extra))<=2, JSON.stringify(measures));
+    assert.ok(measures[1].h>measures[0].h);
+    const minimum = measures[2].line*2+measures[2].extra;
+    const maximum = measures[2].line*6+measures[2].extra;
+    assert.ok(measures[2].h>=minimum-2, 'the auto-sized prompt never gives up its two-line minimum');
+    assert.ok(measures[2].h<maximum-2, 'a tight editor gives up prompt lines to keep its fixed actions in view');
+    assert.equal(measures[2].h, measures[3].h);
+    assert.ok(measures[3].scroll>measures[3].client);
+    assert.equal(measures[4].h, measures[0].h);
+
+    await app.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 820, deviceScaleFactor: 1, mobile: false });
+    await changeField(app, 'editor-first-prompt', Array(12).fill('short line').join('\n'));
+    const roomy = await measure();
+    assert.ok(Math.abs(roomy.h-maximum)<=2, `a roomy editor caps the auto-sized prompt at six lines: ${JSON.stringify(roomy)}`);
+    assert.ok(roomy.scroll>roomy.client, 'long text scrolls at the six-line ceiling');
+    assert.ok(await app.evaluate(`(() => {
+        const box = document.getElementById('image-parameter-panel').getBoundingClientRect();
+        const nav = document.getElementById('canvas-navigation').getBoundingClientRect();
+        return box.right < nav.left && box.bottom > nav.top - 8 && box.bottom <= innerHeight - 11;
+    })()`), 'the prompt can use the free space to the left of the canvas controls');
+
+    await app.send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 1200, deviceScaleFactor: 1, mobile: false });
+    const grip = await app.evaluate(`(async () => {
+        const input = document.getElementById('editor-first-prompt');
+        input.scrollIntoView({ block: 'center' });
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const { right, bottom } = input.getBoundingClientRect();
+        return { x: right - 5, y: bottom - 5 };
+    })()`);
+    await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...grip });
+    await app.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...grip, button: 'left', buttons: 1, clickCount: 1 });
+    const end = { x: grip.x, y: grip.y + 72 };
+    await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...end, button: 'left', buttons: 1 });
+    await app.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...end, button: 'left', buttons: 0, clickCount: 1 });
+    const height = "document.getElementById('editor-first-prompt').offsetHeight";
+    await app.waitFor(`${height} > ${roomy.h + 30}`);
+    const manualHeight = await app.evaluate(height);
+    await changeField(app, 'editor-first-prompt', 'short prompt after the drag');
+    await app.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+    assert.equal(await app.evaluate(height), manualHeight, 'continuing to edit keeps the dragged height');
+    await app.send('Emulation.setDeviceMetricsOverride', tightViewport);
+    assert.equal((await measure()).h, manualHeight, 'a tight editor preserves the manual height');
+    await app.evaluate("document.getElementById('editor-first-prompt').style.removeProperty('height')");
+    assert.equal((await measure()).h, measures[0].h, 'clearing the height restores automatic sizing');
+    assert.equal(await app.evaluate("document.querySelector('#image-parameter-panel [data-image-generation-dirty]')"), null);
+}
 
 test('parameter dropdowns escape scrolling containers and keep every option reachable', { timeout: 30000 }, async () => {
     await withAppBrowser({ ...session, models: session.models.map(model => model.id === 'image' ? {...model, modelId: 'gemini-image', protocol: 'google'} : model) }, async app => {

@@ -731,7 +731,7 @@
         "js/features/model-api/responses/structured.js"
       ]
     },
-    "tests/model-settings-simplification-browser.test.mjs": {"tier": "browser", "groups": ["protocol", "settings"], "sources": ["js/features/settings/settings-dialogs.js"]},
+    "tests/model-settings-simplification-browser.test.mjs": {"tier": "browser", "groups": ["protocol", "settings"], "sources": ["js/features/settings/provider-workspace.js", "js/features/settings/object-storage.js", "js/features/settings/settings-dialogs.js"]},
     "tests/modeless-canvas-shortcuts.test.mjs": {"tier": "fast", "groups": ["protocol", "settings", "canvas", "ui"]},
     "tests/modeless-panel-policy.test.mjs": {"tier": "fast", "groups": ["protocol", "settings", "ui"]},
     "tests/modeless-surface-coordination-browser.test.mjs": {"tier": "browser", "groups": ["protocol", "settings", "ui"]},
@@ -937,7 +937,7 @@
     "tests/text-chat-options-browser.test.mjs": {"tier": "browser", "groups": ["conversation", "nodes"]},
     "tests/text-chat-reference-images-batching.test.mjs": {"tier": "fast", "groups": ["conversation", "media", "nodes"]},
     "tests/theme-color-audit-browser.test.mjs": {"tier": "browser", "groups": ["theme", "agent"], "sources": ["css/prompt-agent.css", "css/features/settings.css", "css/features/image-mention-picker.css"]},
-    "tests/theme-live-color-audit-browser.test.mjs": {"tier": "browser", "groups": ["theme", "agent"], "sources": ["js/features/prompt-agent/prompt-agent-canvas-ui.js", "js/features/ui/image-mention-picker.js", "css/features/image-mention-picker.css", "css/features/panels.css", "css/layout/workbench.css", "css/modules/13-drawers-history-log.css", "js/features/history/history-panel.js"], "full": false, "reason": "七主题实时切换的组件对比度专项；默认保留调色板和主操作按钮对比度。"},
+    "tests/theme-live-color-audit-browser.test.mjs": {"tier": "browser", "groups": ["theme", "agent"], "sources": ["js/features/settings/provider-workspace.js", "js/features/settings/object-storage.js", "css/features/settings.css", "css/features/settings-theme-skin.css", "js/features/prompt-agent/prompt-agent-canvas-ui.js", "js/features/ui/image-mention-picker.js", "css/features/image-mention-picker.css", "css/features/panels.css", "css/layout/workbench.css", "css/modules/13-drawers-history-log.css", "js/features/history/history-panel.js"], "full": false, "reason": "七主题实时切换的组件对比度专项；默认保留调色板和主操作按钮对比度。"},
     "tests/thinking-config.test.mjs": {"tier": "fast", "groups": ["protocol", "settings"], "sources": ["js/features/execution/openai-chat-capabilities.js"]},
     "tests/thinking-controls-browser.test.mjs": {"tier": "browser", "groups": ["protocol", "settings", "agent"], "sources": ["js/features/execution/thinking-control.js"]},
     "tests/thumbnail-cache-manager.test.mjs": {"tier": "fast", "groups": ["media", "nodes"]},
