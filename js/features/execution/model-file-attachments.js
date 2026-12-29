@@ -71,7 +71,7 @@ export async function prepareModelFileAttachments(input, options, { signal, read
     const files = Array.isArray(input) ? input : input ? [input] : [];
     checkModelFileAttachments(files, options);
     const { provider, protocol } = options;
-    const useStorage = provider && ['google', 'responses'].includes(protocol) && storageSettings(provider)?.files;
+    const useStorage = files.length && provider && ['google', 'responses'].includes(protocol) && (await storageSettings(provider))?.files;
     const prepared = [];
     for (const file of files) {
         if (!file?.fileImport?.id || !file.version || !file.name || !Number.isSafeInteger(file.size)) {

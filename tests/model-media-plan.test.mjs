@@ -1,4 +1,5 @@
-import { configureStorage, signObjectUrl, storageSettings, storeReference } from '../js/features/media/object-storage.js';
+import { signObjectUrl } from '../js/features/model-api/transport/web-object-storage.js';
+import { configureStorage, storageSettings, storeReference } from '../js/features/media/object-storage.js';
 import { prepareModelFileAttachments, googleFileAttachmentParts } from '../js/features/execution/model-file-attachments.js';
 import { createVideoReferences } from '../js/features/execution/video-references.js';
 import assert from 'node:assert/strict';
@@ -206,9 +207,26 @@ test('storage is explicitly scoped, re-signs existing attachments and only publi
     const file = { fileImport: { id: 'doc' }, version: '1', name: 'sensitive.pdf', size: 3,
         url: '/api/storage/file-imports/content?id=doc' };
     const options = { task: 'chat', provider, protocol: 'responses' };
-    let writes = 0, refuse = false;
+    let writes = 0, refuse = false, expired = false;
+    const records = new Map();
     t.mock.method(globalThis, 'fetch', async (url, init) => {
+        if (url === '/api/model/bridge') {
+            const { action, data } = JSON.parse(init.body);
+            assert.equal(action, 'objectStorage');
+            const { operation, site } = data;
+            const record = records.get(site);
+            if (operation === 'sign') {
+                const key = [record.config.prefix, data.name].join('/');
+                return Response.json({ result: await signObjectUrl({ ...record.config, ...record.secret }, data.method, key) });
+            }
+            if (operation === 'save') records.set(site, { ...data, version: crypto.randomUUID() });
+            if (operation === 'forget') record.secret = null;
+            if (operation === 'remove') records.delete(site);
+            const current = records.get(site);
+            return Response.json({ result: current ? { config: current.config, ready: !!current.secret, temporary: !!current.secret?.token, version: current.version } : null });
+        }
         if (url === file.url) return new Response('pdf');
+        if (expired) return new Response('<Code>ExpiredToken</Code>', { status: 403 });
         const address = new URL(url);
         assert.equal(address.origin, config.endpoint);
         assert.equal(init.credentials, 'omit');
@@ -220,14 +238,14 @@ test('storage is explicitly scoped, re-signs existing attachments and only publi
         }
         return new Response('p', { status: refuse ? 403 : objects.has(address.pathname) ? 206 : 404 });
     });
-    assert.throws(() => configureStorage(provider, { ...config, endpoint: 'http://example.org' }));
-    configureStorage(provider, config);
+    await assert.rejects(configureStorage(provider, { ...config, endpoint: 'http://example.org' }));
+    await configureStorage(provider, config);
     assert.ok(!JSON.stringify([...saved]).includes('private'));
-    assert.equal(storageSettings({ ...provider, endpoint: 'https://other.invalid' }), null);
+    assert.equal(await storageSettings({ ...provider, endpoint: 'https://other.invalid' }), null);
     const [first] = await prepareModelFileAttachments(file, options);
     assert.equal(new URL(first.fileUri).searchParams.get('X-Amz-Expires'), '1800');
     assert.equal(first.data, undefined);
-    configureStorage(provider, { ...config, ttl: 10 });
+    await configureStorage(provider, { ...config, ttl: 10 });
     const next = await prepareModelFileAttachments(file, { ...options, task: 'image', protocol: 'google' });
     assert.equal(new URL(googleFileAttachmentParts(next)[0].fileData.fileUri).searchParams.get('X-Amz-Expires'), '600');
     assert.equal(writes, 1);
@@ -237,7 +255,11 @@ test('storage is explicitly scoped, re-signs existing attachments and only publi
     assert.equal(writes, 2);
     refuse = true;
     await assert.rejects(prepareModelFileAttachments(file, options), /验证失败/);
-    configureStorage(provider, null);
+    expired = true;
+    await configureStorage(provider, { ...config, token: 'temp' });
+    await assert.rejects(prepareModelFileAttachments(file, options), /临时凭据已过期/);
+    assert.equal((await storageSettings(provider)).ready, false);
+    await configureStorage(provider, null);
     await assert.rejects(storeReference(provider, new Blob(['x'])), /对象存储/);
     assert.equal(saved.size, 0);
 });

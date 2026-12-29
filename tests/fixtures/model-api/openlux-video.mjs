@@ -79,7 +79,7 @@ export function localReferences(nodes, connections) {
 
 export async function exerciseReferences(t, app, calls, body, reload) {
     const { evaluate, waitFor } = app;
-    const uploads = [];
+    const uploads = [], reads = [];
     const host = createServer(async (req, res) => {
         res.setHeader('Access-Control-Allow-Origin', '*');
         res.setHeader('Access-Control-Allow-Headers', 'content-type,range');
@@ -97,15 +97,46 @@ export async function exerciseReferences(t, app, calls, body, reload) {
             uploads.push(Buffer.concat(chunks));
             return res.writeHead(200).end();
         }
+        reads.push(signed.searchParams);
         if (!uploads.length) return res.writeHead(404).end();
         return res.writeHead(200, { 'Content-Type': 'video/mp4' }).end(uploads.at(-1));
     });
     await new Promise(resolve => host.listen(0, '127.0.0.1', resolve));
     t.after(() => { host.closeAllConnections(); host.close(); });
     const origin = 'http://127.0.0.1:' + host.address().port;
-    const click = selector => evaluate(`document.querySelector('${selector}').click()`);
+    const click = async selector => {
+        if (!selector.startsWith('.object-storage') && !selector.startsWith('[data-storage-')) {
+            return evaluate(`document.querySelector('${selector}').click()`);
+        }
+        const target = JSON.stringify(selector);
+        await evaluate(`document.querySelector(${target}).scrollIntoView({ block: 'center', behavior: 'instant' })`);
+        const point = `(() => {
+            const el = document.querySelector(${target});
+            const rect = el.getBoundingClientRect();
+            const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+            return el.contains(document.elementFromPoint(x,y)) && !el.disabled && {x,y};
+        })()`;
+        await waitFor(point);
+        const { x, y } = await evaluate(point);
+        for (const type of ['mousePressed','mouseReleased']) {
+            await app.send('Input.dispatchMouseEvent', { type, x, y, button:'left', clickCount:1 });
+        }
+    };
     await click('#btn-settings');
-    await waitFor("document.querySelector('.object-storage summary')");
+    const available = "document.querySelector('.object-storage:not([aria-busy]) summary')";
+    await waitFor(available);
+    const web = await evaluate("window.__cainflowRuntime?.target === 'web'");
+    const edit = async fields => {
+        for (const [name, text] of Object.entries(fields)) {
+            await evaluate(`document.querySelector('.object-storage [name=${name}]').select()`);
+            await app.send('Input.insertText', { text });
+        }
+    };
+    const status = value => waitFor(`document.querySelector('.object-storage:not([aria-busy]) [role=status]')?.textContent === '${value}'`);
+    const submit = async () => {
+        await click('[data-storage-save]');
+        await waitFor(available);
+    };
     await click('.object-storage summary');
     assert.deepEqual(await evaluate(`(() => {
         const field = name => document.querySelector('.object-storage [name='+name+']');
@@ -120,10 +151,10 @@ export async function exerciseReferences(t, app, calls, body, reload) {
         return regions;
     })()`), ['cn-east-1','cn-east-2','cn-north-1','cn-south-1','us-north-1','ap-southeast-1','ap-southeast-2','ap-southeast-3']
         .map(region => ['https://s3.' + region + '.qiniucs.com', region, 'path']));
-    await evaluate(`Object.entries({endpoint:'${origin}',region:'auto',bucket:'test-bucket',accessKey:'example',secretKey:'secret-local'})
-        .forEach(([name,value])=>document.querySelector('.object-storage [name='+name+']').value=value)`);
-    await click('[data-storage-save]');
-    await waitFor("document.querySelector('.object-storage [role=status]').textContent==='已启用'");
+    assert.equal(await evaluate("document.querySelector('.object-storage [name=remember]')?.checked ?? false"), web);
+    await edit({ endpoint:origin, region:'auto', bucket:'test-bucket', accessKey:'example', secretKey:'secret-local', token:'session-local' });
+    await submit();
+    await status('已启用');
     assert.equal(await evaluate("JSON.stringify(localStorage).includes('secret-local')"), false);
     await click('#settings-close');
     await evaluate(`void (async () => {
@@ -182,4 +213,52 @@ export async function exerciseReferences(t, app, calls, body, reload) {
     await verifyPlayback(app);
     assert.equal(uploads.length, 1);
     assert.equal(calls.length, count);
+
+    // Reloaded configuration must actually sign the next canvas run without credentials being entered again.
+    const before = reads.length;
+    await evaluate(runWorkflowShortcut);
+    await waitFor('!document.getElementById("btn-stop").disabled');
+    await waitFor('document.getElementById("btn-stop").disabled');
+    assert.ok(calls.length > count);
+    assert.ok(reads.length > before);
+    assert.equal(reads.at(-1).get('X-Amz-Security-Token'), 'session-local');
+    assert.match(reads.at(-1).get('X-Amz-Credential'), /^example\//);
+    assert.equal(uploads.length, 1);
+    const snapshot = web ? await evaluate(`(async () => {
+        const { openWebDocuments } = await import('./js/services/web-documents.js');
+        const { createWebWorkflows } = await import('./js/services/web-workflows.js');
+        const db = await openWebDocuments(window.__cainflowRuntime.siteId);
+        return createWebWorkflows(db).workflowServices.loadWorkflowFromFile('Video');
+    })()`) : await evaluate("fetch('/api/storage/documents/session').then(r => r.json()).then(doc => doc.value)");
+    assert.ok(snapshot.nodes.some(node => node.id === 'movie'));
+    assert.doesNotMatch(JSON.stringify(snapshot), /secret-local|session-local|X-Amz-Signature/);
+    await click('#btn-settings');
+    await status('已启用');
+    await click('.object-storage summary');
+    assert.equal(await evaluate("document.querySelector('.object-storage [name=secretKey]').value"), '');
+    assert.equal(await evaluate("document.querySelector('.object-storage [name=bucket]').value"), 'test-bucket');
+    await edit({ endpoint:origin.replace('127.0.0.1', 'localhost') });
+    await submit();
+    await waitFor("document.querySelector('.object-storage output').textContent.includes('重新填写')");
+    await edit({ endpoint:origin, ttl:'30' });
+    await submit();
+    await status('已启用');
+    await click('.object-storage summary');
+    await edit({ accessKey:'new-key', secretKey:'updated-local', token:'temp-session' });
+    if (web) await click('.object-storage [name=remember]');
+    await submit();
+    await status(web ? '已启用，仅当前页面' : '已启用');
+    await click('#settings-close');
+    await reload(app);
+    await click('#btn-settings');
+    await status(web ? '需重新填写密钥' : '已启用');
+    await click('.object-storage summary');
+    if (!web) {
+        await click('[data-storage-forget]');
+        await status('需重新填写密钥');
+    }
+    assert.equal(await evaluate("document.querySelector('.object-storage [name=ttl]').value"), '30');
+    await click('[data-storage-clear]');
+    await status('未启用');
+    assert.equal(await evaluate("document.querySelector('.object-storage [name=endpoint]').value"), '');
 }

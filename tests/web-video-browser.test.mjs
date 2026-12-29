@@ -13,7 +13,7 @@ const key = 'test-web-video-secret';
 async function setup({ evaluate, waitFor, click }, endpoint, { modelId = 'Model.Example', protocolId = 'veo-openai', localMedia = false } = {}) {
     await click('#btn-settings');
     await click('#btn-add-provider');
-    await click('#remember-provider-key');
+    if (!localMedia) await click('#remember-provider-key');
     await evaluate(`(() => {
         for (const [field, value] of Object.entries({name: 'Test', endpoint: '${endpoint}', apikey: '${key}'})) {
             const input = document.querySelector('#provider-connection [data-field='+field+']');
@@ -340,4 +340,6 @@ test('Web imports audio and video, previews without upload, then runs and reload
     const { mode, calls } = await startSite(t, app, { ...videoCases[1], localMedia: true });
     mode.queued = false;
     await exerciseReferences(t, app, calls, () => mode.body, reopen);
+    await readState(app);
+    assert.doesNotMatch(JSON.stringify(await app.evaluate('movie()')), /secret-local|session-local|updated-local|temp-session|X-Amz-Signature/);
 }));

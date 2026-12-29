@@ -181,7 +181,7 @@ test('Web original attachments use opt-in signed links and never publish the loc
             const { configureStorage } = await import('./js/features/media/object-storage.js');
             const { prepareModelFileAttachments } = await import('./js/features/execution/model-file-attachments.js');
             const provider = { id: 'test', endpoint: 'https://model.invalid' };
-            configureStorage(provider, { endpoint: 'https://objects.invalid', region:'auto', bucket:'testing', prefix:'web',
+            await configureStorage(provider, { endpoint: 'https://objects.invalid', region:'auto', bucket:'testing', prefix:'web',
                 accessKey:'example', secretKey:'local-only', ttl:30, files:true });
             const original = new File(['PDF sample'], 'private.pdf', { type: 'application/pdf' });
             const node = await registerWebDrop(null, original, 'active', 'file');
@@ -196,7 +196,7 @@ test('Web original attachments use opt-in signed links and never publish the loc
             try {
                 const [file] = await prepareModelFileAttachments(input, { provider, task:'image', protocol:'google' });
                 return { content, url:file.fileUri };
-            } finally { window.fetch = originalFetch; configureStorage(provider, null); }
+            } finally { window.fetch = originalFetch; await configureStorage(provider, null); }
         })()`);
         assert.equal(result.content, 'PDF sample');
         assert.equal(new URL(result.url).origin, 'https://objects.invalid');

@@ -168,6 +168,48 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(reopened.status('d', 'e')['version'], staged[0]['version'])
         self.assertFalse(self.server.seen)
 
+    def test_object_storage_persists_without_returning_secrets_and_limits_signed_urls(self):
+        from backend.routes.model_routes import ModelChannel
+        from backend.services.object_storage_credentials import _presign
+        from datetime import datetime, timezone
+        from urllib.parse import parse_qs, urlsplit
+
+        def request(channel, operation, **kwargs):
+            return channel(dict(action='objectStorage', data=dict(providerId='p', site='https://model.invalid',
+                                                                  operation=operation, **kwargs)))
+
+        channel = ModelChannel(store=self.store)
+        config = dict(endpoint='https://s3.amazonaws.com', region='us-east-1', bucket='examplebucket',
+                      prefix='', virtual=True, files=True, ttl=1440)
+        secret = dict(accessKey='AKIAIOSFODNN7EXAMPLE', secretKey='wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY', token='')
+        now = datetime(2013, 5, 24, tzinfo=timezone.utc)
+        signature = parse_qs(urlsplit(_presign(config, secret, 'GET', 'test.txt', now)).query)['X-Amz-Signature'][0]
+        self.assertEqual(signature, 'aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404')
+        saved = request(channel, 'save', config=config, secret=secret)['result']
+        self.assertNotIn('secret', saved)
+        self.assertNotIn(secret['secretKey'].encode(), self.path.read_bytes())
+        restored = ModelChannel(store=CredentialStore(self.path))
+        self.assertEqual(request(restored, 'read')['result'], saved)
+        self.assertIn('error', request(ModelChannel(providers={'p'}, store=self.store), 'read'))
+        version = saved['version']
+        self.assertIn('error', request(restored, 'save', config={**config, 'endpoint': 'https://other.invalid'}, version=version))
+        name = 'f' * 64 + '.mp4'
+        for method, path in [('DELETE', name), ('GET', '../secret')]:
+            self.assertIn('error', request(restored, 'sign', version=version, method=method, name=path))
+        signed = request(restored, 'sign', version=version, method='PUT', name=name)['result']
+        self.assertTrue(signed.startswith('https://examplebucket.s3.amazonaws.com/' + name + '?'))
+        self.assertNotIn(secret['secretKey'], signed)
+        updated = request(restored, 'save', config=config, secret={**secret, 'token': 'temporary'})['result']
+        self.assertTrue(updated['temporary'])
+        self.assertIn('error', request(channel, 'sign', version=version, method='GET', name=name))
+        self.assertIn('error', request(channel, 'forget', version=version))
+        forgotten = request(channel, 'forget', version=updated['version'])['result']
+        self.assertFalse(forgotten['ready'])
+        self.assertEqual(forgotten['config'], config)
+        self.assertIn('error', request(channel, 'sign', version=forgotten['version'], method='GET', name=name))
+        request(channel, 'remove')
+        self.assertIsNone(request(restored, 'read')['result'])
+
     def test_confirmed_catalog_grant_requires_current_provider_version_and_origin(self):
         catalog = dict(self.target, url=self.base + '/models', operation='models', authMethod='bearer')
         del catalog['providerId']

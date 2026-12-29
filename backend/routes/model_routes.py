@@ -11,6 +11,7 @@ from backend.services.model_credentials import CredentialStore, GatewayError, re
 from backend.services.legacy_model_access import migration_secret
 from backend.services.model_gateway import MAX_BODY, ModelGateway
 from backend.services.model_diagnostics import diagnostics
+from backend.services.object_storage_credentials import storage_action
 
 
 @lru_cache(maxsize=1)
@@ -70,7 +71,9 @@ class ModelChannel:
             else:
                 require(self.providers is None, 'unauthorized')
                 store = gateway.store
-                if action == 'stageMigration':
+                if action == 'objectStorage':
+                    result = storage_action(store, data)
+                elif action == 'stageMigration':
                     result = store.stage_migration(
                         data['providerId'], data['targets'], migration_secret(data), data.get('replace', False),
                         confirmed_catalog_version=data.get('confirmedCatalogVersion'), strict=data.get('strict', False),

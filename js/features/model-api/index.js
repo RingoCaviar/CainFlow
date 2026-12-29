@@ -1,6 +1,8 @@
 // Public model API. Network access requires an explicit transport.
 export { createProtocolCatalog, protocolCatalog, recommendProtocol } from './protocols/catalog.js';
 export { createModelTransport, createMockTransport, createHttpBridge, createRpcBridge } from './transport/client.js';
+export { transferStorageObject, playableReference } from './transport/object-storage.js';
+export { webObjectStorage } from './transport/web-object-storage.js';
 export { webProviderSession } from './transport/web-authorization.js';
 export { webMediaTransport } from './transport/web-media.js';
 export { webChatTransport } from './transport/web-chat.js';

@@ -589,7 +589,7 @@ test('official OpenAI receives a TXT through Responses even when local preview i
         await app.waitFor("document.querySelector('#chat').textContent.includes('Responses 已收到原件')");
         await app.evaluate(`(async () => {
             const { configureStorage } = await import('./js/features/media/object-storage.js');
-            configureStorage({ id:'p', endpoint:'https://api.openai.com/v1' }, {
+            await configureStorage({ id:'p', endpoint:'https://api.openai.com/v1' }, {
                 endpoint:'https://objects.invalid', bucket:'testing', region:'auto', ttl:60, prefix:'test',
                 accessKey:'example', secretKey:'local-only', files:true
             });

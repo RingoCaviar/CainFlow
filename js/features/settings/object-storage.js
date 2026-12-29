@@ -1,4 +1,5 @@
-import { configureStorage, storageSettings } from '../media/object-storage.js';
+import { isWebPage } from '../workflow/web-original-files.js';
+import { configureStorage, forgetStorageKey, storageSettings } from '../media/object-storage.js';
 
 const kodoRegions = {
     'cn-east-1': '华东 · 浙江', 'cn-east-2': '华东 · 浙江 2', 'cn-north-1': '华北 · 河北',
@@ -30,14 +31,31 @@ export function bindObjectStorage(panel, provider) {
             <label>临时安全令牌（可选）<input name="token" type="password" autocomplete="new-password"></label>
         </div>
         <label class="provider-remember"><input type="checkbox" name="files">同时上传支持链接的对话和生图文件附件</label>
-        <p>仅在此浏览器保存配置。密钥和令牌刷新后需重填。链接过期后文件仍在桶中，请设置自动清理规则。</p>
+        ${isWebPage() ? '<label class="provider-remember"><input type="checkbox" name="remember" checked>在此浏览器记住密钥 <small>共用设备请取消勾选后保存。</small></label>' : ''}
+        <p data-storage-hint></p>
+        <p>链接过期后文件仍在桶中，请设置自动清理规则。</p>
         <button type="button" class="btn btn-secondary btn-sm" data-storage-save>保存并启用</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-storage-forget hidden>清除密钥</button>
         <button type="button" class="btn btn-ghost btn-sm" data-storage-clear>停用并清除配置</button>
         <output role="alert"></output>`;
     const field = name => root.querySelector('[name=' + name + ']');
     const status = root.querySelector('[role=status]');
     const error = root.querySelector('output');
     const preset = field('preset');
+    const remember = field('remember');
+    const forget = root.querySelector('[data-storage-forget]');
+    const hint = root.querySelector('[data-storage-hint]');
+    let saved;
+    function updateHint() {
+        let same = false;
+        try { same = saved?.ready && new URL(field('endpoint').value).origin === saved.endpoint; } catch { /* Incomplete address. */ }
+        for (const name of ['accessKey', 'secretKey', 'token']) {
+            field(name).placeholder = same && (name !== 'token' || saved.temporary) ? '已设置，留空保留' : '';
+        }
+        hint.textContent = saved?.ready && !same ? '服务地址已更换，请重新填写密钥。'
+            : same ? '凭据全部留空可保留原密钥。更换时请填写完整的一组凭据。'
+                : '密钥与工作流分开保存，临时凭据过期后需要更新。';
+    }
     function showPreset() {
         root.querySelector('[data-kodo-help]').hidden = !preset.value;
         root.querySelector('[data-bucket-label]').textContent = preset.value ? 'S3 空间名' : '存储桶';
@@ -47,38 +65,49 @@ export function bindObjectStorage(panel, provider) {
         preset.value = Object.hasOwn(kodoRegions, region) && field('endpoint').value.trim() === 'https://s3.' + region + '.qiniucs.com'
             ? region : '';
         showPreset();
+        updateHint();
     }
     preset.onchange = () => {
         field('region').value = preset.value;
         field('endpoint').value = preset.value ? 'https://s3.' + preset.value + '.qiniucs.com' : '';
         field('style').value = 'path';
         showPreset();
+        updateHint();
     };
     field('endpoint').oninput = field('region').oninput = detectPreset;
-    function sync() {
-        const config = storageSettings(provider);
-        const values = config || { ttl: 60, prefix: 'cainflow' };
-        for (const input of root.querySelectorAll('input:not([type=checkbox])')) input.value = values[input.name] ?? '';
-        detectPreset();
-        field('files').checked = !!values.files;
-        field('style').value = values.virtual ? 'virtual' : 'path';
-        status.textContent = !config ? '未启用' : config.ready ? '已启用' : '需重新填写密钥';
+    async function refresh(action) {
+        root.setAttribute('aria-busy', 'true');
+        const controls = root.querySelectorAll('button, input, select');
+        for (const control of controls) control.disabled = true;
         error.textContent = '';
-    }
-    function save(input) {
         try {
-            configureStorage(provider, input);
-            sync();
-            root.open = false;
+            if (action) await action();
+            saved = await storageSettings(provider);
+            const values = saved || { ttl: 60, prefix: 'cainflow' };
+            for (const input of root.querySelectorAll('input:not([type=checkbox])')) input.value = values[input.name] ?? '';
+            detectPreset();
+            field('files').checked = !!values.files;
+            if (remember) remember.checked = values.remember !== false;
+            field('style').value = values.virtual ? 'virtual' : 'path';
+            forget.hidden = !saved?.ready;
+            status.textContent = !saved ? '未启用' : !saved.ready ? '需重新填写密钥'
+                : saved.remember ? '已启用' : '已启用，仅当前页面';
+            if (action && saved?.ready) root.open = false;
         } catch (err) {
-            error.textContent = err instanceof DOMException ? '请允许浏览器保存配置。' : err.message;
+            if (!action) status.textContent = '读取失败';
+            error.textContent = err instanceof DOMException ? '无法访问加密存储，请检查浏览器权限。' : err.message;
+        } finally {
+            for (const control of controls) control.disabled = false;
+            root.removeAttribute('aria-busy');
         }
     }
     root.querySelector('[data-storage-save]').onclick = () => {
-        const input = { files: field('files').checked, virtual: field('style').value === 'virtual' };
+        const input = { files: field('files').checked, virtual: field('style').value === 'virtual',
+            remember: remember?.checked ?? true, version: saved?.version };
         for (const item of root.querySelectorAll('input:not([type=checkbox])')) input[item.name] = item.value.trim();
-        save(input);
+        refresh(() => configureStorage(provider, input));
     };
-    root.querySelector('[data-storage-clear]').onclick = () => save(null);
-    sync();
+    forget.onclick = () => refresh(() => forgetStorageKey(provider, saved.version));
+    root.querySelector('[data-storage-clear]').onclick = () => refresh(() => configureStorage(provider, null));
+    refresh();
 }

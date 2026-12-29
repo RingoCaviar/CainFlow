@@ -336,5 +336,6 @@ test('Local imports audio and video, previews without upload, then runs and rest
     await withAppBrowser({ nodes, models, providers, connections, autoCheckUpdatesOnLoad: false }, async app => {
         fixture.video = await makeVideo(app);
         await exerciseReferences(t, app, calls, () => calls[0].body, restartMediaApp);
+        assert.doesNotMatch(JSON.stringify(await app.evaluate(saved)), /secret-local|session-local|updated-local|temp-session|X-Amz-Signature/);
     });
 });

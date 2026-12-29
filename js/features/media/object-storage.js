@@ -1,14 +1,10 @@
-// S3-compatible buckets are authorized per provider in this browser only.
-const grants = new Map();
+export { playableReference } from '../model-api/index.js';
+import { createHttpBridge, webObjectStorage, transferStorageObject } from '../model-api/index.js';
+import { isWebPage } from '../workflow/web-original-files.js';
+
 const scope = provider => 'cainflow.s3.v1.' + JSON.stringify([provider.id, provider.endpoint]);
-const encoder = new TextEncoder();
 const hex = bytes => Array.from(new Uint8Array(bytes), value => value.toString(16).padStart(2, '0')).join('');
-const escapePart = value => encodeURIComponent(value).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
 const digest = async bytes => hex(await crypto.subtle.digest('SHA-256', bytes));
-async function sign(key, text) {
-    const imported = await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-    return crypto.subtle.sign('HMAC', imported, encoder.encode(text));
-}
 
 function settings(input) {
     let url;
@@ -29,107 +25,76 @@ function settings(input) {
     return { endpoint: url.origin, bucket, region, prefix, ttl, virtual: !!input.virtual, files: !!input.files };
 }
 
-export function storageSettings(provider) {
+const changed = () => Error('对象存储配置已更改，请重新运行。');
+const missing = () => Error('请填写对象存储的 Access Key 和 Secret Key。');
+
+async function storageAction(provider, operation, args = {}) {
+    const data = { providerId: provider.id, site: provider.endpoint, operation, ...args };
+    if (isWebPage()) return webObjectStorage(data);
+    const reply = await createHttpBridge()({ action: 'objectStorage', data });
+    if (reply.error?.code === 'storage_changed') throw changed();
+    if (reply.error) throw Error('无法访问本机对象存储凭据，请检查系统密钥保护和本地存储。');
+    return reply.result;
+}
+
+export async function storageSettings(provider) {
+    const record = await storageAction(provider, 'read');
+    if (record) {
+        const { config, ready, remember, temporary, version } = record;
+        return { ...settings(config), ready, remember, temporary, version };
+    }
+    // Older builds only persisted the public settings. Never import a secret from localStorage.
     try {
-        const key = scope(provider);
-        const saved = localStorage.getItem(key);
-        if (!saved) return null;
-        return { ...settings(JSON.parse(saved)), ready: grants.get(key)?.saved === saved };
+        const saved = localStorage.getItem(scope(provider));
+        return saved ? { ...settings(JSON.parse(saved)), ready: false, remember: true } : null;
     } catch { return null; }
 }
 
-export function configureStorage(provider, input) {
-    const key = scope(provider);
+export async function configureStorage(provider, input) {
     if (!input) {
-        grants.delete(key);
-        localStorage.removeItem(key);
-        return;
+        await storageAction(provider, 'remove');
+    } else {
+        const config = settings(input);
+        if (!globalThis.crypto?.subtle) throw Error('签名需要 HTTPS 或本机安全环境。');
+        const { accessKey, secretKey, token = '' } = input;
+        let secret;
+        const old = await storageAction(provider, 'read');
+        if (accessKey || secretKey || token) {
+            if (!accessKey || !secretKey) throw missing();
+            secret = { accessKey, secretKey, token };
+        } else {
+            if (old && old.config.endpoint !== config.endpoint) throw Error('更换服务地址后，请重新填写对象存储密钥。');
+            if (!old?.ready) throw missing();
+            if (input.version && input.version !== old.version) throw changed();
+        }
+        await storageAction(provider, 'save', { config, secret, version: old?.version, remember: input.remember !== false });
     }
-    const config = settings(input);
-    const saved = JSON.stringify(config);
-    const { accessKey, secretKey, token } = input;
-    if (!accessKey || !secretKey) throw Error('请填写对象存储的 Access Key 和 Secret Key。');
-    if (!globalThis.crypto?.subtle) throw Error('签名需要 HTTPS 或本机安全环境。');
-    localStorage.setItem(key, saved);
-    grants.set(key, { saved, accessKey, secretKey, token });
+    try { localStorage.removeItem(scope(provider)); } catch { /* Optional legacy data. */ }
 }
 
-// SigV4 query authentication for a single object and method. Only GET URLs leave this module.
-export async function signObjectUrl(config, method, key, now = new Date()) {
-    const { endpoint, bucket, region, virtual, ttl, accessKey, secretKey, token } = config;
-    const url = new URL(endpoint);
-    if (virtual) url.hostname = bucket + '.' + url.hostname;
-    const path = '/' + (virtual ? '' : bucket + '/') + key.split('/').map(escapePart).join('/');
-    const time = now.toISOString().replace(/[-:]|\.\d+/g, '');
-    const date = time.slice(0, 8);
-    const scope = date + '/' + region + '/s3/aws4_request';
-    const algorithm = 'AWS4-HMAC-SHA256';
-    const params = {
-        'X-Amz-Algorithm': algorithm, 'X-Amz-Credential': accessKey + '/' + scope,
-        'X-Amz-Date': time, 'X-Amz-Expires': String(ttl * 60), 'X-Amz-SignedHeaders': 'host'
-    };
-    if (token) params['X-Amz-Security-Token'] = token;
-    const query = Object.keys(params).sort().map(name => name + '=' + escapePart(params[name])).join('&');
-    const canonical = [method, path, query, 'host:' + url.host + '\n', 'host', 'UNSIGNED-PAYLOAD'].join('\n');
-    let signingKey = encoder.encode('AWS4' + secretKey);
-    for (const part of [date, region, 's3', 'aws4_request']) signingKey = await sign(signingKey, part);
-    const message = [algorithm, time, scope, await digest(encoder.encode(canonical))].join('\n');
-    return url.origin + path + '?' + query + '&X-Amz-Signature=' + hex(await sign(signingKey, message));
-}
-
-const anonymous = { credentials: 'omit', mode: 'cors', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store' };
-function deadline(signal, ms) {
-    const timeout = AbortSignal.timeout(ms);
-    return signal ? AbortSignal.any([signal, timeout]) : timeout;
-}
-
-async function probe(fetchRef, url, signal) {
-    const response = await fetchRef(url, { ...anonymous, headers: { Range: 'bytes=0-0' }, signal: deadline(signal, 15000) });
-    await response.body?.cancel();
-    return response;
-}
-
-export async function playableReference(fetchRef, value, signal) {
-    try {
-        const url = new URL(value);
-        if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))) return false;
-        if (url.username || url.password) return false;
-        const response = await probe(fetchRef, url.href, signal);
-        return [200, 206].includes(response.status) && /^video\//i.test(response.headers.get('content-type') || '')
-            && response.headers.get('content-length') !== '0';
-    } catch {
-        signal?.throwIfAborted();
-        return false;
-    }
+export async function forgetStorageKey(provider, version) {
+    return storageAction(provider, 'forget', { version });
 }
 
 export async function storeReference(provider, blob, signal) {
-    const config = storageSettings(provider);
+    const config = await storageSettings(provider);
     if (!config) throw Error('该参考需要临时链接。请在「供应商与模型 → 对象存储」启用上传，或提供可访问的 URL。');
-    if (!config.ready) throw Error('请在「对象存储」重新填写密钥，凭据仅在当前页面有效。');
+    if (!config.ready) throw Error('请在「供应商与模型 → 对象存储」填写密钥后重试。');
     if (!blob.size || blob.size > 200 * 1024 * 1024) throw Error('参考文件不能为空或超过 200 MB。');
-    const grant = grants.get(scope(provider));
     const extension = { 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm',
         'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'application/pdf': 'pdf' }[blob.type] || 'bin';
     signal?.throwIfAborted();
     const hash = await digest(await blob.arrayBuffer());
-    const key = [config.prefix, hash + '.' + extension].filter(Boolean).join('/');
-    const signed = method => signObjectUrl({ ...config, ...grant }, method, key);
-    const check = () => {
-        signal?.throwIfAborted();
-        if (grants.get(scope(provider)) !== grant || !storageSettings(provider)?.ready) throw Error('对象存储配置已更改，请重新运行。');
-    };
+    const name = hash + '.' + extension;
     async function request(method) {
-        const url = await signed(method);
-        check();
-        try {
-            const response = method === 'GET' ? await probe(fetch, url, signal)
-                : await fetch(url, { ...anonymous, method, body: blob, signal: deadline(signal, 180000) });
-            return { url, status: response.status, empty: response.headers.get('content-length') === '0' };
-        } catch {
-            signal?.throwIfAborted();
-            throw Error('对象存储连接失败，请检查服务地址、网络和跨域设置（GET、PUT、Range、Content-Type）。');
+        signal?.throwIfAborted();
+        const url = await storageAction(provider, 'sign', { version: config.version, name, method });
+        const result = await transferStorageObject(url, method, blob, signal);
+        if (result.expired && config.temporary) {
+            await forgetStorageKey(provider, config.version);
+            throw Error('对象存储临时凭据已过期或无效，请重新填写密钥和安全令牌。');
         }
+        return result;
     }
     // A missing object may return 403 when the user has no ListBucket permission.
     let result = await request('GET');
@@ -138,7 +103,8 @@ export async function storeReference(provider, blob, signal) {
         if (put.status < 200 || put.status >= 300) throw Error('对象上传失败（HTTP ' + put.status + '），请核对区域、密钥和写入权限。');
         result = await request('GET');
     }
-    check();
+    signal?.throwIfAborted();
+    if ((await storageSettings(provider))?.version !== config.version) throw changed();
     if (![200, 206].includes(result.status) || result.empty) {
         throw Error('对象读取验证失败（HTTP ' + result.status + '），请检查签名和读取权限。');
     }
