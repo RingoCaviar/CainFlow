@@ -106,7 +106,7 @@ async function readState(app) {
         const {createWebWorkflows} = await import('./js/services/web-workflows.js');
         const {workflowServices} = createWebWorkflows(db);
 
-        window.movie = async () => (await workflowServices.loadWorkflowFromFile('Video')).nodes.find(n=>n.id==='movie');
+        window.movie = async (id = 'movie') => (await workflowServices.loadWorkflowFromFile('Video')).nodes.find(n=>n.id===id);
     })()`);
 }
 
@@ -197,8 +197,9 @@ test('Web resumes the same video only after a fresh grant', async t => withSite(
     })()`);
 
     await waitFor('document.querySelector("#save video")?.readyState>=1');
-    // Preview metadata can arrive while the detached run is still committing the graph.
+    // The runner can be idle while the edited downstream node is still awaiting autosave.
     await waitFor('document.querySelector("#btn-stop").disabled');
+    await waitFor(`movie('save').then(n => n?.videos?.some(v => v.assetKey === ${JSON.stringify(asset.videoAssetKey)}))`);
     await reopen(app);
     await waitFor('document.querySelector("#movie-response a")?.href.startsWith("blob:")');
     await waitFor('document.querySelector("#save video")?.readyState>=1');
@@ -226,7 +227,8 @@ for (const failure of ['missing', 'disconnect']) {
         await readState(app);
         await app.evaluate(runWorkflowShortcut);
         await app.waitFor('movie().then(n=>n?.mediaTaskBinding?.generation==="unknown")');
-        await app.waitFor('document.body.innerText.includes("未知")');
+        // The unknown binding is persisted before the runner publishes its network diagnostic.
+        await app.waitFor('document.querySelector("#btn-stop").disabled && document.body.innerText.includes("未知")');
         if (failure === 'disconnect') assert.match(await app.evaluate('document.body.innerText'), /跨域/);
         assert.deepEqual(calls, [['POST', '/v1/videos']]);
     }));

@@ -19,6 +19,9 @@ export async function withSite(prefix, run) {
                 throw Error('Unexpected dependency');
             }
             const content = await readFile(file);
+            // Each site has its own origin and browser profile. Reuse its static module
+            // graph across reloads while still reloading the document and application.
+            if (/\.m?js$/.test(file)) response.setHeader('Cache-Control', 'private, max-age=3600, immutable');
             response.setHeader('Content-Type', mime[extname(file)] || 'application/octet-stream');
             response.end(content);
         } catch {
@@ -47,7 +50,14 @@ export async function withSite(prefix, run) {
                 }
                 await pause(100);
             }
-            assert.fail((await evaluate('window.__cainflowBootstrapError')) || expression);
+            const bootstrap = await evaluate('window.__cainflowBootstrapError');
+            // Preserve only the fixture module path when the summary strips absolute URLs.
+            const failure = bootstrap?.replace(/https?:\/\/[^\s]+/g, address => {
+                if (!address.startsWith(url)) return address;
+                const file = address.slice(url.length).split(/[?#]/)[0];
+                return /^js\/[\w./-]+\.m?js$/.test(file) ? file : address;
+            });
+            assert.fail(failure || expression);
         };
         const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
         const point = selector => evaluate(`(() => {
