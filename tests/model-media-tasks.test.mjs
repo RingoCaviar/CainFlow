@@ -30,6 +30,34 @@ test('Local recovers a completed video when the file host disallows browser read
     assert.doesNotMatch(JSON.stringify(node.data), /signature/);
 });
 
+test('Web and Local distinguish video brands from image, audio and truncated headers on temporary links', async () => {
+    const container = (brand, compatible = 'isom') =>
+        Buffer.from('\0\0\0\x14ftyp' + brand + '\0\0\0\0' + compatible + '\0\0\0\x08mdat');
+    for (const direct of [true, false]) {
+        let response;
+        const { downloadGeneratedVideo } = createExecutionCoreApi({
+            state: {}, nodeConfigs: {}, windowRef: {}, documentRef: {}, mediaTransport: { direct },
+            fetchRef: async () => response
+        });
+        const read = (bytes, type = 'application/octet-stream') => {
+            response = new Response(bytes, { headers: { 'Content-Type': type } });
+            return downloadGeneratedVideo('https://cdn.invalid/result', { temporaryResult: true, resultLink: true });
+        };
+        for (const brand of ['avif', 'avis', 'heic', 'mif1', 'M4A ', 'M4B ']) {
+            await assert.rejects(read(container(brand)), /有效视频/, brand);
+        }
+        await assert.rejects(read(container('isom', 'avif'), 'video/mp4'), /有效视频/);
+        await assert.rejects(read(container('isom'), 'audio/mp4'), /有效视频/);
+        for (const length of [8, 12, 16, 20]) {
+            await assert.rejects(read(container('mp42').subarray(0, length)), /有效视频/);
+        }
+        await assert.rejects(read(Buffer.from('RIFF\0\0\0\0AVI ')), /有效视频/);
+        assert.equal((await read(container('mp42'))).type, 'video/mp4');
+        assert.equal((await read(container('M4V '))).type, 'video/mp4');
+        assert.equal((await read(container('qt  '))).type, 'video/quicktime');
+    }
+});
+
 test('temporary videos distinguish bad links, non-video bytes and cancelled reads', async () => {
     const options = { temporaryResult: true, resultLink: true };
     for (const direct of [true, false]) {

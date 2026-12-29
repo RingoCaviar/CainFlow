@@ -15,40 +15,45 @@ export async function blobLooksLikeVideo(blob) {
     return Boolean(await detectVideoMime(blob));
 }
 
+// 图片和纯音频也可能使用 ISO BMFF 容器，临时链接常只声明通用二进制类型。
+const NON_VIDEO_BRANDS = new Set([
+    'avif', 'avis', 'heif', 'heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1',
+    'm4a ', 'm4b ', 'm4p ', 'f4a ', 'f4b '
+]);
+
 export async function detectVideoMime(blob) {
-    if (!blob || typeof blob.slice !== 'function') return '';
+    if (!blob || typeof blob.slice !== 'function' || /^(?:image|audio)\//i.test(blob.type)) return '';
     const headerBlob = blob.slice(0, 64);
     const buffer = await headerBlob.arrayBuffer();
     const bytes = new Uint8Array(buffer);
+    if (bytes.length < 16) return '';
+    const header = String.fromCharCode(...bytes);
 
-    // MP4/M4V/MOV 等（ftyp box）
-    if (bytes.length >= 8 &&
-        bytes[4] === 0x66 &&
-        bytes[5] === 0x74 &&
-        bytes[6] === 0x79 &&
-        bytes[7] === 0x70) {
-        return bytes[8] === 0x71 && bytes[9] === 0x74 ? 'video/quicktime' : 'video/mp4';
+    if (header.slice(4, 8) === 'ftyp') {
+        const view = new DataView(buffer);
+        const size = view.getUint32(0);
+        const boxSize = size === 1 ? Number(view.getBigUint64(8)) : size;
+        const start = size === 1 ? 16 : 8;
+        // ftyp 包含主品牌、次版本及可选兼容品牌，后面至少还应有一个 box 头。
+        if (boxSize < start + 8 || boxSize % 4 || boxSize + 8 > blob.size) return '';
+        const major = header.slice(start, start + 4);
+        if (NON_VIDEO_BRANDS.has(major.toLowerCase())) return '';
+        for (let i = start + 8; i + 4 <= Math.min(boxSize, bytes.length); i += 4) {
+            if (NON_VIDEO_BRANDS.has(header.slice(i, i + 4).toLowerCase())) return '';
+        }
+        return major === 'qt  ' ? 'video/quicktime' : 'video/mp4';
     }
 
     // WebM/MKV（EBML header）
-    if (bytes.length >= 4 &&
-        bytes[0] === 0x1a &&
+    if (bytes[0] === 0x1a &&
         bytes[1] === 0x45 &&
         bytes[2] === 0xdf &&
         bytes[3] === 0xa3) {
-        return new TextDecoder().decode(bytes).includes('matroska') ? 'video/x-matroska' : 'video/webm';
+        return header.includes('matroska') ? 'video/x-matroska' : 'video/webm';
     }
 
     // AVI（RIFF header with AVI ）
-    if (bytes.length >= 12 &&
-        bytes[0] === 0x52 &&
-        bytes[1] === 0x49 &&
-        bytes[2] === 0x46 &&
-        bytes[3] === 0x46 &&
-        bytes[8] === 0x41 &&
-        bytes[9] === 0x56 &&
-        bytes[10] === 0x49 &&
-        bytes[11] === 0x20) {
+    if (header.startsWith('RIFF') && header.slice(8, 12) === 'AVI ') {
         return 'video/x-msvideo';
     }
 
