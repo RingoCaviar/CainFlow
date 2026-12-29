@@ -202,6 +202,9 @@ test('Agent retries a rate-limited turn beside its restored failure with its ori
         await app.waitFor(`document.querySelector('${retry}:not(:disabled)')`);
         const selector = expression => app.evaluate(`document.querySelector('${failure}').${expression}`);
         assert.match(await selector('textContent'), /请求频率或额度.*稍后重试/);
+        assert.equal(await selector("querySelector('.prompt-agent-error-title').textContent"), '请求受限');
+        assert.equal(await selector("querySelector('[data-agent-request-retry]').textContent"), '重试这条消息');
+        assert.equal(await selector('scrollWidth <= document.querySelector(".prompt-agent-message-error").clientWidth'), true);
         assert.doesNotMatch(await selector('textContent'), /private diagnostic/);
         assert.equal(await selector("querySelector('details').open"), false);
         await selector("querySelector('summary').click()");

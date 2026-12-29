@@ -1304,17 +1304,32 @@ body.toolbar-controls-active .prompt-agent-panel.active {
 .prompt-agent-run-error p { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-primary); }
 
 .prompt-agent-message.prompt-agent-message-error {
-    padding: 8px 10px;
-    border: 1px solid var(--panel-border-strong, var(--border-color));
+    padding: 10px 12px;
+    border: 1px solid color-mix(in srgb, var(--accent-red) 26%, var(--panel-border-strong, var(--border-color)));
     border-radius: 8px;
-    background: var(--panel-bg-soft, var(--panel-bg));
+    background: color-mix(in srgb, var(--accent-red) 5%, var(--panel-bg-soft, var(--panel-bg)));
 }
-.prompt-agent-error-title { display: block; margin-bottom: 4px; color: var(--text-danger); }
-.prompt-agent-error-actions { display: flex; flex-wrap: wrap; align-items: start; gap: 6px 10px; margin-top: 8px; }
+.prompt-agent-error-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-bottom: 4px;
+    color: var(--text-danger, var(--text-primary));
+}
+.prompt-agent-error-title::before {
+    content: "";
+    flex: none;
+    width: 3px;
+    height: 1em;
+    border-radius: 2px;
+    background: currentColor;
+}
+.prompt-agent-error-actions { display: flex; flex-wrap: wrap; align-items: start; gap: 6px 12px; margin-top: 10px; }
 .prompt-agent-error-actions:empty { display: none; }
-.prompt-agent-error-actions .btn { min-height: 28px; }
+.prompt-agent-error-actions .btn { min-height: 32px; padding-inline: 10px; }
 .prompt-agent-error-actions details { min-width: 0; color: var(--text-secondary); }
-.prompt-agent-error-actions summary { min-height: 28px; line-height: 28px; cursor: pointer; }
+.prompt-agent-error-actions summary { min-height: 32px; line-height: 32px; cursor: pointer; }
+.prompt-agent-error-actions summary:hover { color: var(--text-primary); }
 .prompt-agent-error-actions summary:focus-visible { outline: 2px solid var(--text-link); outline-offset: 2px; border-radius: 4px; }
 .prompt-agent-error-actions p, .prompt-agent-retry-status { margin: 4px 0 0; overflow-wrap: anywhere; }
 .prompt-agent-retry-status { color: var(--text-secondary); }

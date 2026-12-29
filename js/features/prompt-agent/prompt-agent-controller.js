@@ -1764,7 +1764,7 @@ export function createPromptAgentController({
             const retryButton = documentRef.createElement('button');
             retryButton.className = 'btn btn-secondary';
             retryButton.type = 'button';
-            retryButton.textContent = '重试';
+            retryButton.textContent = '重试这条消息';
             retryButton.dataset.agentRequestRetry = '';
             retryButton.disabled = requestPending || getUsableChatModels().length === 0;
             feedback = documentRef.createElement('p');
@@ -1817,7 +1817,9 @@ export function createPromptAgentController({
             message.classList.add('prompt-agent-message-error');
             const title = documentRef.createElement('strong');
             title.className = 'prompt-agent-error-title';
-            title.textContent = '请求未完成';
+            title.textContent = requestFailure.kind === 'empty' ? '回复内容为空'
+                : requestFailure.kind === 'connection' ? '连接异常'
+                : requestFailure.status === 429 ? '请求受限' : '请求未完成';
             body.appendChild(title);
             const reason = documentRef.createElement('p');
             reason.textContent = agentRequestFailureText(requestFailure);
@@ -2877,7 +2879,8 @@ export function createPromptAgentController({
                 setCommandStatus();
                 renderPendingReferences();
             }
-            pendingReply = { messageIndex: userTurn.index, referenceCount: referenceImages.length, selectedIds,
+            // Keep the original history cutoff and input snapshot across consecutive manual retries.
+            pendingReply = retry ?? { messageIndex: userTurn.index, referenceCount: referenceImages.length, selectedIds,
                 contextNodeId, imageOnly: !text };
             const reply = await createReply({
                 canvasContext,

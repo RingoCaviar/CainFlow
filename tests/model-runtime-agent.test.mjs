@@ -7,6 +7,24 @@ import { createPromptAgentModelReply } from '../js/features/prompt-agent/prompt-
 import { getSummarySearchSources } from '../js/features/prompt-agent/prompt-agent-search-data.js';
 import { previewMessage, agentExecution, canvasPermit } from '../js/features/prompt-agent/agent-model-events.js';
 import { restoreCanvasPlan } from '../js/features/prompt-agent/prompt-agent-canvas-plan.js';
+import { agentRequestFailureText, getAgentRequestFailure, normalizeAgentRequestFailure } from '../js/features/prompt-agent/prompt-agent-request.js';
+
+test('Agent distinguishes failed HTTP status from an interrupted or empty HTTP 200 reply', () => {
+    const classify = (code, status) => getAgentRequestFailure({ modelApiFailure: true, code, status, message: 'private' });
+    assert.deepEqual(classify('http', 429), { kind: 'http', status: 429 });
+    assert.deepEqual(classify('empty_response', 200), { kind: 'empty' });
+    for (const [code, status] of [['web_connect'], ['first_text_timeout'], ['idle_timeout', 200],
+        ['disconnected', 200], ['total_timeout', 200], ['missing_terminal', 200], ['incomplete_event', 200]]) {
+        const failure = classify(code, status);
+        assert.deepEqual(failure, { kind: 'connection', code });
+        const message = agentRequestFailureText(normalizeAgentRequestFailure(failure));
+        assert.match(message, /计费/);
+        if (code === 'web_connect') assert.match(message, /跨域/);
+        if (code.endsWith('_timeout')) assert.match(message, /超时/);
+    }
+    assert.deepEqual(normalizeAgentRequestFailure({ kind: 'connection', code: 'private' }), { kind: 'connection' });
+    for (const code of ['cancelled', 'invalid_response', 'web_authorization']) assert.equal(classify(code, 200), null);
+});
 
 test('a live canvas permission cannot replay a side effect or authorize a paid step by implication', async () => {
     const plan = { id: 'p', version: 1, steps: [] };

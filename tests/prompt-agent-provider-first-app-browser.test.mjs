@@ -31,7 +31,7 @@ async function site(t, id, calls, replies) {
             response.writeHead(400, { 'content-type': 'application/json' });
             return response.end(JSON.stringify({ error: { message: reply.reject } }));
         }
-        const text = JSON.stringify(reply);
+        const text = reply.empty ? '   ' : JSON.stringify(reply);
         const output = { ...message, content: [{ type: 'output_text', text,
             annotations: body.tools ? message.content[0].annotations : [] }] };
         const result = { ...responses, output: body.tools ? [output, search] : [output] };
@@ -193,5 +193,24 @@ test('provider-first Agent keeps same-name models separate through chat, search,
         await waitFor("document.querySelectorAll('[data-agent-request-retry]').length === 2");
         assert.doesNotMatch(await evaluate('document.body.innerText'), /private-material|private-test-token/);
         assert.deepEqual(calls.slice(14).map(call => [call.id, call.authorized]), [['a', true], ['a', true], ['a', true]]);
+
+        const beforeEmpty = calls.length;
+        replies.push({ empty: true }, { empty: true }, chat('已手动恢复对话'));
+        await send();
+        await waitFor("document.querySelector('#prompt-agent-cancel').hidden && document.querySelector('#prompt-agent-send:enabled')");
+        assert.equal(calls.length, beforeEmpty + 1);
+        assert.match(await evaluate('document.getElementById("prompt-agent-messages").textContent'), /空回复/);
+        const retries = "document.querySelectorAll('[data-agent-request-retry]')";
+        assert.equal(await evaluate(retries + '.length'), 3);
+        await evaluate(retries + '[2].click()');
+        await waitFor(retries + '.length === 4 && !' + retries + '[3].disabled');
+        assert.equal(calls.length, beforeEmpty + 2);
+        await evaluate(retries + '[3].click()');
+        await waitFor("document.body.innerText.includes('已手动恢复对话')");
+        assert.equal(calls.length, beforeEmpty + 3);
+        const original = JSON.stringify(calls[beforeEmpty].body.input);
+        for (const call of calls.slice(beforeEmpty + 1)) {
+            assert.ok(JSON.stringify(call.body.input) === original, 'manual retries must preserve the original input and history');
+        }
     });
 });

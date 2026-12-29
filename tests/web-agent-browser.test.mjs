@@ -37,7 +37,13 @@ async function provider(t, app, reply = () => ({ intent: 'chat', message: '工�
         calls.push({path: req.url, body: Buffer.concat(chunks)});
         if (req.url.includes('images')) return res.writeHead(200, {'Content-Type':'application/json'})
             .end(JSON.stringify({data:[{b64_json:png}]}));
-        const content = JSON.stringify(await reply());
+        const result = await reply();
+        if (result === null) {
+            // A successful HTTP status with a truncated event stream.
+            return res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Content-Length': 4096, Connection: 'close' })
+                .end('data: {"choices":[{"index":0,"delta":{"content":"partial"}}]}\n\n');
+        }
+        const content = JSON.stringify(result);
         if (!JSON.parse(calls.at(-1).body).stream) return res.writeHead(200, {'Content-Type':'application/json'})
             .end(JSON.stringify({choices:[{message:{content}}]}));
         res.writeHead(200, {'Content-Type':'text/event-stream'});
@@ -59,6 +65,21 @@ async function switchToOther(app) {
     await waitFor('document.querySelector("#toolbar-workflow-name").textContent==="Other" && document.querySelector("#workflow-name-dialog").classList.contains("hidden")');
     await open(app);
 }
+
+test('Web Agent warns about billing after an interrupted reply and only resends on explicit retry', async t => withSite('/', async app => {
+    const replies = [null, { intent: 'chat', message: '已手动重试' }];
+    const calls = await provider(t, app, () => replies.shift());
+    await open(app);
+    await app.click('#prompt-agent-model + button');
+    await app.click('#prompt-agent-model-menu [data-provider-id]');
+    await chat(app, '检查背景色');
+    await app.waitFor("document.querySelector('#prompt-agent-cancel').hidden && document.querySelector('#prompt-agent-send:enabled')");
+    assert.equal(calls.length, 1);
+    assert.match(await app.evaluate(log), /计费/);
+    await app.click('.prompt-agent-message-error [data-agent-request-retry]');
+    await app.waitFor(log + ".includes('已手动重试')");
+    assert.equal(calls.length, 2);
+}));
 
 test('Web Agent keeps its draft on blank canvas clicks until explicitly closed', async () => withSite('/preview/', async app => {
     await open(app);
