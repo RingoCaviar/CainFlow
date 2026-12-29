@@ -1,5 +1,5 @@
 import { videoCases, setVideoParameters, checkVideoPreview, expectedWithPhoto,
-    connectVideoFixtures, attachVideoReference, verifyPlayback } from './fixtures/model-api/openlux-video.mjs';
+    connectVideoFixtures, attachVideoReference, verifyPlayback, localReferences, exerciseReferences } from './fixtures/model-api/openlux-video.mjs';
 import { openParameters } from './helpers/image-first-integrated-fixture.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -323,3 +323,18 @@ for (const { protocolId, modelId, path, expected, params } of videoCases) {
         });
     });
 }
+
+test('Local imports audio and video, previews without upload, then runs and restarts', { timeout: 45000 }, async t => {
+    const calls = [], fixture = {};
+    const providers = [await site(t, 'a', calls, fixture)];
+    const { modelId, protocolId } = videoCases[1];
+    const models = [{ id: 'v', name: modelId, modelId, providerId: 'a', providerIds: ['a'], taskType: 'video',
+        providerModelId: 'local-a', protocolId, protocol: 'ark-video' }];
+    const nodes = [{ type: 'VideoGenerate', id: 'movie', prompt, x: 420, y: 100, apiConfigId: 'v', providerId: 'a' }];
+    const connections = [];
+    localReferences(nodes, connections);
+    await withAppBrowser({ nodes, models, providers, connections, autoCheckUpdatesOnLoad: false }, async app => {
+        fixture.video = await makeVideo(app);
+        await exerciseReferences(t, app, calls, () => calls[0].body, restartMediaApp);
+    });
+});

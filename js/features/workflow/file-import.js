@@ -1,6 +1,6 @@
 import { isWebPage, originalPicker, webFileInfo, webFileText, webOriginalUrl } from './web-original-files.js';
 
-const FILE_OUTPUT_LABELS = { text: '文本输出', image: '图片输出', video: '视频输出', file: '原件输出' };
+const FILE_OUTPUT_LABELS = { text: '文本输出', image: '图片输出', video: '视频输出', audio: '音频输出', file: '原件输出' };
 const IMAGE_DISPLAY_TYPES = new Set(['ImagePreview', 'ImageSave', 'ImageCompare', 'ImageMerge']);
 const watchedFiles = new Set();
 let watchTimer;
@@ -125,7 +125,7 @@ export async function readOriginalImageDataUrl(url) {
 async function readBrowserFileOutput(workflowId, nodeId, reference, port, info, displayImage) {
     if (port === 'text') return readFileImportText(workflowId, nodeId, reference, info.version);
     const value = originalFileValue(workflowId, nodeId, reference, info);
-    if (port === 'video' || displayImage) {
+    if (port === 'video' || port === 'audio' || displayImage) {
         const access = await fileImportResponse(value.url, { headers: { Range: 'bytes=0-0' } });
         await access.body?.cancel();
     }
@@ -335,7 +335,8 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
     };
     const refresh = async () => {
         if (!isCurrent()) return;
-        const key = node.data?.videoAssetKey;
+        const audio = !!node.data?.audioAssetKey;
+        const key = node.data?.audioAssetKey || node.data?.videoAssetKey;
         if (key && !isOriginalFileImport(node)) {
             if (key === copyKey) return;
             releaseCopy();
@@ -343,16 +344,17 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
             currentReference = undefined;
             copyKey = key;
             const blob = await getImageAssetBlob?.(key).catch(() => null);
-            if (!isCurrent() || key !== copyKey || key !== node.data.videoAssetKey) return;
-            const ready = blob?.type.startsWith('video/');
+            if (!isCurrent() || key !== copyKey || key !== (node.data.audioAssetKey || node.data.videoAssetKey)) return;
+            const ready = blob?.type.startsWith(audio ? 'audio/' : 'video/');
             surface.hidden = video.hidden = !ready;
             summary.hidden = status.hidden = !!ready;
-            status.textContent = ready ? '' : '视频副本不可用，请重新导入。';
+            status.textContent = ready ? '' : audio ? '音频副本不可用，请重新导入。' : '视频副本不可用，请重新导入。';
             name.hidden = true;
             node.el.dataset.originalFilePreview = ready ? 'video' : 'summary';
             if (ready) {
                 copyUrl = URL.createObjectURL(blob);
-                node.data.video = { assetKey: key, url: copyUrl, managedCopy: true };
+                if (!audio) node.data.video = { assetKey: key, url: copyUrl, managedCopy: true };
+                video.setAttribute('aria-label', audio ? '音频预览' : '视频预览');
                 video.src = copyUrl;
             }
             onPreviewChanged?.();
@@ -409,12 +411,12 @@ export function bindFileImportNode({ node, getWorkflowId, windowRef, isCurrent, 
                     }
                 }
                 if (!isCurrent() || node.fileImport !== fileImport || getWorkflowId() !== workflowId) return;
-                previewKind = textPreviewError ? 'file' : info.kind;
+                previewKind = textPreviewError ? 'file' : info.kind === 'audio' ? 'video' : info.kind;
                 preview.value = text;
-                const url = ['image', 'video'].includes(info.kind)
+                const url = ['image', 'video', 'audio'].includes(info.kind)
                     ? fileImportUrl('content', workflowId, node.id, fileImport, info.version) : '';
                 if (info.kind === 'image') image.src = url;
-                if (info.kind === 'video') video.src = url;
+                if (info.kind === 'video' || info.kind === 'audio') video.src = url;
                 const size = Number.isSafeInteger(info.size) ? `${new Intl.NumberFormat().format(info.size)} B` : '';
                 details.textContent = size || info.mime || '';
                 details.title = [info.mime, size].filter(Boolean).join(' · ');

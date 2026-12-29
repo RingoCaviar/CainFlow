@@ -172,3 +172,34 @@ test('Web original drops and run inputs lock the chosen version and deliver matc
             true, 'video/webm', 32, true, {}]);
     });
 });
+
+test('Web original attachments use opt-in signed links and never publish the local URL', async () => {
+    await withSite('/preview/', async ({ evaluate }) => {
+        const result = await evaluate(`(async () => {
+            const { registerWebDrop } = await import('./js/features/workflow/web-original-files.js');
+            const { createFileImportRunReader } = await import('./js/features/workflow/file-import.js');
+            const { configureStorage } = await import('./js/features/media/object-storage.js');
+            const { prepareModelFileAttachments } = await import('./js/features/execution/model-file-attachments.js');
+            const provider = { id: 'test', endpoint: 'https://model.invalid' };
+            configureStorage(provider, { endpoint: 'https://objects.invalid', region:'auto', bucket:'testing', prefix:'web',
+                accessKey:'example', secretKey:'local-only', ttl:30, files:true });
+            const original = new File(['PDF sample'], 'private.pdf', { type: 'application/pdf' });
+            const node = await registerWebDrop(null, original, 'active', 'file');
+            const input = await createFileImportRunReader('active')(node, 'file');
+            let content;
+            const originalFetch = window.fetch;
+            window.fetch = async (url, init) => {
+                if (!String(url).startsWith('https://objects.invalid/')) return originalFetch(url, init);
+                if (init.method === 'PUT') content = await init.body.text();
+                return new Response('x', { status: content ? 200 : 404 });
+            };
+            try {
+                const [file] = await prepareModelFileAttachments(input, { provider, task:'image', protocol:'google' });
+                return { content, url:file.fileUri };
+            } finally { window.fetch = originalFetch; configureStorage(provider, null); }
+        })()`);
+        assert.equal(result.content, 'PDF sample');
+        assert.equal(new URL(result.url).origin, 'https://objects.invalid');
+        assert.doesNotMatch(result.url, /private.pdf|local-only|blob:/);
+    });
+});

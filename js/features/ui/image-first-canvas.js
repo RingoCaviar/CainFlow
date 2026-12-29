@@ -333,7 +333,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
                     const canChooseOriginal = Boolean(originalPicker(documentRef.defaultView));
                     message = byUrl ? '输入链接后预览图片' : canChooseOriginal ? '将文件拖到这里' : '将图片拖到这里';
                     action = byUrl ? 'url' : 'file';
-                    label = byUrl ? '输入图片链接' : canChooseOriginal ? '选择本地原件' : '选择图片';
+                    label = byUrl ? '输入图片链接' : canChooseOriginal ? '选择本地原件' : '选择图片、视频或音频';
                 }
             } else if (previewMessage) message = previewMessage;
             updateEmptyContent(element, node, view, name, message, action, label);
@@ -452,7 +452,7 @@ export function createImageFirstCanvas({ state, selectionApi, documentRef, windo
             if (view.uploadCopy) view.uploadCopy.hidden = mode === 'url' || !(original || canChooseOriginal);
             if (view.selectFile) {
                 view.selectFile.classList.toggle('image-import-action', canChooseOriginal);
-                setText(view.selectFile.querySelector('.image-import-action-label'), canChooseOriginal ? '选择本地原件' : '选择图片');
+                setText(view.selectFile.querySelector('.image-import-action-label'), canChooseOriginal ? '选择本地原件' : '选择图片、视频或音频');
                 const hint = view.selectFile.querySelector('.image-import-action-hint');
                 if (hint.hidden === canChooseOriginal) {
                     hint.hidden = !canChooseOriginal;

@@ -1,3 +1,4 @@
+import { bindObjectStorage } from './object-storage.js';
 import { createHttpBridge } from '../model-api/index.js';
 import { clearWebModelGrants } from './provider-import.js';
 import { onModelDelivery } from '../execution/model-runtime.js';
@@ -281,6 +282,7 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
             </div>
             ${session ? '<label class="provider-remember"><input id="remember-provider-key" type="checkbox"> 在此浏览器记住密钥 <small>共用设备请取消勾选。更换地址需重新填写密钥。</small></label>' : ''}
             <output role="alert"></output>
+            ${ready && !editing ? '<details class="object-storage"></details>' : ''}
             </section>
             <div class="provider-section-header provider-model-tools">
                 <h3>模型</h3>
@@ -289,6 +291,7 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
                     <button class="btn btn-secondary btn-sm" id="btn-add-model">手动添加</button>
                 </div>
             </div>`;
+        bindObjectStorage(panel, provider);
         if (session) {
             const remember = panel.querySelector('#remember-provider-key');
             remember.checked = session.remembered(store.activeProviderId) ?? draft?.remember ?? true;

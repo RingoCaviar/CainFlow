@@ -21,7 +21,7 @@ export function imageParameterConflicts(settings, protocol, fields) {
     return Object.entries(conflicts).map(([key, label]) => `${label}原值 ${settings[key]}`);
 }
 
-export function planGenerationInputs({ kind, model, provider, prompt, inputs = {}, settings, files = [] }) {
+export function planGenerationInputs({ kind, model, provider, prompt, inputs = {}, settings, files = [], preview, mediaBindings }) {
     const profile = mediaProfile(model, provider);
     const parameters = settings.protocolParams || {};
     if (model?.providerModelId) {
@@ -51,6 +51,13 @@ export function planGenerationInputs({ kind, model, provider, prompt, inputs = {
     if (kind === 'video') {
         for (const type of ['video', 'audio']) {
             const role = type === 'audio' ? 'referenceAudio' : 'referenceVideo';
+            const connected = [inputs[type]].flat().filter(Boolean);
+            for (const [index] of connected.entries()) {
+                const value = mediaBindings?.[type]?.[index];
+                if (value) add(role, type, { kind: value.startsWith('data:') ? 'inline' : 'url', value });
+                else if (preview) add(role, type, { kind: 'file', value: type === 'video' ? '[已连接视频]' : '[已连接音频]' });
+                else throw Error('参考媒体尚未准备完成，请在画布运行。');
+            }
             const urls = parameters[role + 'Urls'] || [];
             for (const value of Array.isArray(urls) ? urls : urls.split(/\s+/).filter(Boolean)) {
                 add(role, type, { kind: value.startsWith('asset://') ? 'file' : 'url', value });
@@ -102,7 +109,7 @@ export function buildVideoSubmission(options) {
 export async function prepareImageFiles(plan, files, provider, protocol, options) {
     const { signal, fetchRef, transport, execution } = options;
     const profile = plan.profile;
-    if (!profile.upload || !files.length) return prepareModelFileAttachments(files, { task: 'image', protocol }, options);
+    if (!profile.upload || !files.length) return prepareModelFileAttachments(files, { task: 'image', protocol, provider }, options);
     if (protocol !== 'google') throw Error('当前协议未声明文件上传编码。');
     const result = await preparation.prepare(plan, {
         signal, execution, currentGrant: () => uploadGrant(provider, profile),

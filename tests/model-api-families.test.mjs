@@ -166,3 +166,15 @@ test('search selection stays within configured deployment and cannot invent a Re
     assert.equal(captured[0].endpointId, 'other');
     assert.equal(captured[0].body.model, 'Alias.01');
 });
+
+test('Responses and Google send URL file references in their declared fields', async () => {
+    const url = 'https://objects.invalid/doc.pdf?signature=sample';
+    const source = { kind: 'url', url, mimeType: 'application/pdf' };
+    for (const [id, reply] of [[responseId, responses], [googleId, google]]) {
+        const { client, context, captured } = setup(id, reply);
+        await client.complete({ ...prompt, messages: [{ role: 'user', content: [{ type: 'file', source }] }] }, context, ids);
+        const body = captured[0].body;
+        if (id === responseId) assert.deepEqual(body.input[0].content[0], { type: 'input_file', file_url: url });
+        else assert.deepEqual(body.contents[0].parts[0], { fileData: { mimeType: 'application/pdf', fileUri: url } });
+    }
+});

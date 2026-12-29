@@ -1,3 +1,6 @@
+import { configureStorage, signObjectUrl, storageSettings, storeReference } from '../js/features/media/object-storage.js';
+import { prepareModelFileAttachments, googleFileAttachmentParts } from '../js/features/execution/model-file-attachments.js';
+import { createVideoReferences } from '../js/features/execution/video-references.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createMediaPlan, createMediaPreparation, resolveSizeIntent } from '../js/features/model-api/index.js';
@@ -173,5 +176,87 @@ test('Seedance accepts all listed IDs and the full unsigned seed range', () => {
         assert.equal(body.model, model);
         assert.equal(body.seed, 4294967295);
         assert.throws(() => submitVideo(model, { seed: 4294967296 }), /种子/);
+    }
+});
+
+test('S3 signs the published AWS GET example, path style, STS and escaped prefixes', async () => {
+    // Public AWS documentation example, not a live account.
+    const config = { endpoint: 'https://s3.amazonaws.com', region: 'us-east-1', bucket: 'examplebucket',
+        virtual: true, ttl: 1440, accessKey: 'AKIAIOSFODNN7EXAMPLE', secretKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY' };
+    const get = await signObjectUrl(config, 'GET', 'test.txt', new Date('2013-05-24T00:00:00Z'));
+    assert.equal(new URL(get).searchParams.get('X-Amz-Signature'), 'aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404');
+    const put = await signObjectUrl({ ...config, virtual: false, token: 'a+b/=' }, 'PUT', '目录/a b!.pdf');
+    assert.ok(put.includes('/examplebucket/%E7%9B%AE%E5%BD%95/a%20b%21.pdf?'));
+    assert.ok(put.includes('X-Amz-Security-Token=a%2Bb%2F%3D'));
+});
+
+test('storage is explicitly scoped, re-signs existing attachments and only publishes verified objects', async t => {
+    const saved = new Map(), objects = new Set();
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+        setItem: (k,v) => saved.set(k,v), getItem: k => saved.get(k), removeItem: k => saved.delete(k)
+    } });
+    t.after(() => {
+        if (original) Object.defineProperty(globalThis, 'localStorage', original);
+        else delete globalThis.localStorage;
+    });
+    const provider = { id: 'a', endpoint: 'https://provider.invalid' };
+    const config = { endpoint: 'https://s3.invalid', bucket: 'example', region: 'auto', prefix: 'refs', ttl: 30,
+        accessKey: 'client', secretKey: 'private', files: true };
+    const file = { fileImport: { id: 'doc' }, version: '1', name: 'sensitive.pdf', size: 3,
+        url: '/api/storage/file-imports/content?id=doc' };
+    const options = { task: 'chat', provider, protocol: 'responses' };
+    let writes = 0, refuse = false;
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+        if (url === file.url) return new Response('pdf');
+        const address = new URL(url);
+        assert.equal(address.origin, config.endpoint);
+        assert.equal(init.credentials, 'omit');
+        assert.ok(!url.includes('private') && !url.includes('sensitive'));
+        if (init.method === 'PUT') {
+            writes++;
+            objects.add(address.pathname);
+            return new Response('');
+        }
+        return new Response('p', { status: refuse ? 403 : objects.has(address.pathname) ? 206 : 404 });
+    });
+    assert.throws(() => configureStorage(provider, { ...config, endpoint: 'http://example.org' }));
+    configureStorage(provider, config);
+    assert.ok(!JSON.stringify([...saved]).includes('private'));
+    assert.equal(storageSettings({ ...provider, endpoint: 'https://other.invalid' }), null);
+    const [first] = await prepareModelFileAttachments(file, options);
+    assert.equal(new URL(first.fileUri).searchParams.get('X-Amz-Expires'), '1800');
+    assert.equal(first.data, undefined);
+    configureStorage(provider, { ...config, ttl: 10 });
+    const next = await prepareModelFileAttachments(file, { ...options, task: 'image', protocol: 'google' });
+    assert.equal(new URL(googleFileAttachmentParts(next)[0].fileData.fileUri).searchParams.get('X-Amz-Expires'), '600');
+    assert.equal(writes, 1);
+    assert.equal((await prepareModelFileAttachments(file, { ...options, protocol: 'openai' }))[0].data, 'cGRm');
+    objects.clear();
+    await prepareModelFileAttachments(file, options);
+    assert.equal(writes, 2);
+    refuse = true;
+    await assert.rejects(prepareModelFileAttachments(file, options), /验证失败/);
+    configureStorage(provider, null);
+    await assert.rejects(storeReference(provider, new Blob(['x'])), /对象存储/);
+    assert.equal(saved.size, 0);
+});
+
+test('chained videos reuse a readable link, refresh the original task, then recover from cached bytes', async () => {
+    const provider = { id: 'm', endpoint: 'https://m.invalid' };
+    const options = { provider, inputs: { video: { id: 'task', assetKey: 'cache' } } };
+    let valid = 1, refreshes = 0, uploads = 0;
+    const refs = createVideoReferences({
+        readMediaAsset: () => new Blob(['bytes'], { type: 'video/mp4' }),
+        fetchRef: url => new Response('v', { status: url.endsWith(String(valid)) ? 206 : 403, headers: { 'Content-Type': 'video/mp4' } }),
+        refreshLink: () => { refreshes++; return 'https://example.invalid/2'; },
+        uploadVideo: () => { uploads++; return 'https://bucket.invalid/3'; }
+    });
+    refs.remember(provider, { videoId: 'task', videoAssetKey: 'cache', videoUrl: 'https://example.invalid/1' });
+    for (valid = 1; valid <= 3; valid++) {
+        const result = await refs.prepare(options, undefined, plan => plan.mediaBindings?.video[0]);
+        assert.ok(result.endsWith('/' + valid));
+        assert.equal(refreshes, valid - 1);
+        assert.equal(uploads, Number(valid === 3));
     }
 });

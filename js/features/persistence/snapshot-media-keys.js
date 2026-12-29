@@ -12,7 +12,7 @@ export function interruptedImageKeys(node) {
 export function getSnapshotMediaKeys(node, { includeCommerceHistory = true, includeInterrupted = true } = {}) {
     const keys = [node, node?.data].filter(Boolean).flatMap(holder => [
         ...(Array.isArray(holder.mediaAssetKeys) ? holder.mediaAssetKeys : []),
-        holder.imageAssetKey, holder.imageImportAssetKey, holder.videoAssetKey,
+        holder.imageAssetKey, holder.imageImportAssetKey, holder.audioAssetKey, holder.videoAssetKey,
         holder.video?.assetKey,
         ...(Array.isArray(holder.videos) ? holder.videos.map(video => video?.assetKey) : [])
     ]);

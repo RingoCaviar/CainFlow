@@ -11,9 +11,9 @@ function missing() {
 
 function describe(file) {
     if (!file?.name || /[\\/]/.test(file.name)) throw missing();
-    const mime = file.type || 'application/octet-stream';
+    const mime = file.type || (/\.mp3$/i.test(file.name) ? 'audio/mpeg' : /\.wav$/i.test(file.name) ? 'audio/wav' : 'application/octet-stream');
     const kind = /\.(txt|md|markdown)$/i.test(file.name) ? 'text'
-        : mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video' : 'file';
+        : mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video' : /\.(mp3|wav)$/i.test(file.name) ? 'audio' : 'file';
     return { name: file.name, size: file.size, mime, kind };
 }
 

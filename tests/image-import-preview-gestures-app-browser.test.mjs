@@ -126,8 +126,8 @@ test('an empty import card opens parameters while its explicit file button remai
         assert.equal(await app.evaluate("Boolean(document.querySelector('.fullscreen-overlay'))"), false);
         await click(app, '#media-import .image-first-empty-action');
         assert.equal(await app.evaluate('importPickerClicks'), 1, 'the card action reuses the original file input');
-        assert.equal(await app.evaluate("document.getElementById('media-import-select-label').textContent"), '选择图片');
-        assert.equal(await app.evaluate("document.getElementById('media-import-file').accept"), 'image/*');
+        assert.equal(await app.evaluate("document.getElementById('media-import-select-label').textContent"), '选择图片、视频或音频');
+        assert.equal(await app.evaluate("document.getElementById('media-import-file').accept"), 'image/*,video/*,audio/mpeg,audio/wav,.mp3,.wav');
         await app.evaluate("document.getElementById('media-import-select-btn').click()");
         assert.equal(await app.evaluate('importPickerClicks'), 2, 'the editor action still selects a file');
     });

@@ -1284,12 +1284,13 @@ export function createNodeLifecycleApi({
         const canChange = workflowId => isCurrent() && getActiveWorkflowId() === workflowId
             && !state.runningNodeIds?.has(id) && nodeData.enabled !== false && !nodeData.isClone;
         let changing = false;
-        async function changeSource(candidate, mode, workflowId = getActiveWorkflowId(), { imageUrl, isCurrentDraft, withinCanvasBatch = false, mediaAssetKeys = [], videoAssetKey } = {}) {
+        async function changeSource(candidate, mode, workflowId = getActiveWorkflowId(), { imageUrl, isCurrentDraft, withinCanvasBatch = false, mediaAssetKeys = [], videoAssetKey, audioAssetKey } = {}) {
             const canApply = () => canChange(workflowId) && (!isCurrentDraft || isCurrentDraft());
             if (!canApply() || changing) return false;
             changing = true;
             try {
-                const nextPorts = videoAssetKey ? [{ name: 'video', type: 'video', label: '视频输出' }]
+                const nextPorts = audioAssetKey ? [{ name: 'audio', type: 'audio', label: '音频输出' }]
+                    : videoAssetKey ? [{ name: 'video', type: 'video', label: '视频输出' }]
                     : candidate ? fileImportOutputs(candidate) : nodeConfigs[IMPORT_NODE_TYPE].outputs;
                 const [nextPort] = nextPorts;
                 const keepsOutput = edge => nextPorts.some(port => port.name === edge.from.port && port.type === edge.type);
@@ -1335,7 +1336,9 @@ export function createNodeLifecycleApi({
                     conflicts = currentConflicts;
                 }
                 if (!withinCanvasBatch) pushHistory();
-                if (candidate || videoAssetKey) nodeData.prepareOriginalFileImport?.();
+                if (candidate || videoAssetKey || audioAssetKey) nodeData.prepareOriginalFileImport?.();
+                if (audioAssetKey) nodeData.data.audioAssetKey = audioAssetKey;
+                else delete nodeData.data.audioAssetKey;
                 if (videoAssetKey) nodeData.data.videoAssetKey = videoAssetKey;
                 else delete nodeData.data.videoAssetKey;
                 nodeData.fileImport = candidate;
@@ -1343,7 +1346,7 @@ export function createNodeLifecycleApi({
                 nodeData.importMode = mode;
                 if (mode === 'url' && imageUrl) nodeData.imageUrl = imageUrl;
                 nodeData.syncImportMode?.();
-                el.classList.toggle('node-file-import', mode === 'original' || !!videoAssetKey);
+                el.classList.toggle('node-file-import', mode === 'original' || !!videoAssetKey || !!audioAssetKey);
                 el.querySelector('.node-outputs-section').outerHTML = renderPorts(id, nextPorts, 'output');
                 bindPorts(el.querySelector('.node-outputs-section'));
                 const conflictsSet = new Set(conflicts);
@@ -1453,8 +1456,9 @@ export function createNodeLifecycleApi({
         effectiveRestoreData = restored;
         const el = documentRef.createElement('div');
         el.className = `node ${config.cssClass}`;
+        const audioCopy = normalizedType === IMPORT_NODE_TYPE && !originalFile && effectiveRestoreData?.audioAssetKey;
         const videoCopy = normalizedType === IMPORT_NODE_TYPE && !originalFile && effectiveRestoreData?.videoAssetKey;
-        el.classList.toggle('node-file-import', originalFile || !!videoCopy);
+        el.classList.toggle('node-file-import', originalFile || !!videoCopy || !!audioCopy);
         // TextChat shares the card chrome while keeping text-based sizing.
         if (usesImageCard || isChat) el.classList.add('image-first-card');
         el.id = id;
@@ -1961,6 +1965,7 @@ export function createNodeLifecycleApi({
             }
         }
         state.nodes.set(id, nodeData);
+        if (audioCopy) nodeData.data.audioAssetKey = audioCopy;
         if (videoCopy) nodeData.data.videoAssetKey = videoCopy;
         if (originalFile) {
             nodeData.importMode = 'original';
@@ -1975,7 +1980,7 @@ export function createNodeLifecycleApi({
         }, true);
         bindNodeSizeObserver(nodeData);
 
-        const restoreImages = restoreData && !originalFile && !videoCopy && definitionHasCapability(config, NODE_CAPABILITIES.IMAGE_RESTORE)
+        const restoreImages = restoreData && !originalFile && !videoCopy && !audioCopy && definitionHasCapability(config, NODE_CAPABILITIES.IMAGE_RESTORE)
             && !isPreviousTransientImageGenerate;
         if (restoreImages || hasLegacyImageGenerateAsset) {
             enqueueImageRestoreTask(async () => {

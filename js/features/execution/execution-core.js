@@ -169,6 +169,7 @@ export function createExecutionCoreApi({
     syncTextSplitNodeData = () => {},
     showTextDraft = () => {},
     videoAssetExists,
+    readMediaAsset,
     chatTransport,
     mediaTransport,
     documentRef = document,
@@ -1499,6 +1500,11 @@ export function createExecutionCoreApi({
                 if (port === 'prompt' || port === 'camera_prompt') inputs[port] = '[运行时读取原文件文本]';
                 continue;
             }
+            if (node.type === 'VideoGenerate' && ['video', 'audio'].includes(port) && fromNode && !isNodeDisabled(fromNode)) {
+                // Preview describes connected references even before an upstream generation has run.
+                inputs[port] = getCachedOutputValue(fromNode, connection.from.port) || { pending: true };
+                continue;
+            }
             const value = getCachedOutputValue(fromNode, connection.from.port);
             if (value === undefined) continue;
             if (isMultiConnectionInput(node?.type, port)) {
@@ -1687,7 +1693,7 @@ export function createExecutionCoreApi({
             return { nodeId: id, nodeType: node.type, model: modelCfg.name || modelCfg.modelId,
                 provider: apiCfg.name || apiCfg.id || '', method: 'POST', contentType: 'application/json',
                 url: resolveProviderUrl(apiCfg, modelCfg, 'video', { action: 'create' }),
-                requestBody: buildVideoSubmission({ model: modelCfg, provider: apiCfg, prompt, inputs, settings: node.data || {} }) };
+                requestBody: buildVideoSubmission({ model: modelCfg, provider: apiCfg, prompt, inputs, settings: node.data || {}, preview: true }) };
         }
         const protocolParams = videoParameters({ model: modelCfg, provider: apiCfg, prompt, inputs, settings: node.data || {} });
         const aspect = protocolParams.size || protocolParams.aspect_ratio || protocolParams.aspect
@@ -1880,6 +1886,7 @@ export function createExecutionCoreApi({
         saveImageGenerationHistoryEntry,
         saveVideoGenerationHistoryEntry,
         videoAssetExists,
+        readMediaAsset,
         persistVideoGenerationResults: (node, videoBlobs) => persistVideoResultForNode({
             node,
             videoBlobs,
@@ -3145,7 +3152,7 @@ export function createExecutionCoreApi({
 
             try {
                 const attachments = await prepareModelFileAttachments(inputs[FILE_ATTACHMENTS_PORT], {
-                    task: 'chat'
+                    task: 'chat', provider: apiCfg, protocol: getEffectiveProtocol(modelCfg, apiCfg), imageInput: modelCfg.imageInput
                 }, { signal });
                 const chatPlan = createTextChatRequestPlan(node, inputs, [prompt, sysprompt], attachments, { modelCfg, apiCfg });
                 const { url } = chatPlan;
@@ -3390,9 +3397,14 @@ export function createExecutionCoreApi({
 
     async function executeNode(node, inputs, signal, executionContext = {}) {
         if (node.type === 'ImageImport') {
+            if (node.data?.audioAssetKey) return;
             if (node.data?.videoAssetKey) {
                 if (node.data.video?.assetKey !== node.data.videoAssetKey || !node.data.video?.url) {
-                    throw new Error('视频副本尚未就绪或不可用，请重试或重新导入');
+                    // A background run has no preview element or browser object URL.
+                    const key = node.data.videoAssetKey;
+                    const video = await readMediaAsset?.(key);
+                    if (!video?.type.startsWith('video/') || !video.size) throw new Error('视频副本不可用，请重新导入');
+                    node.data.video = { assetKey: key, managedCopy: true };
                 }
                 return;
             }

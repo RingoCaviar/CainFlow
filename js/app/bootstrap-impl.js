@@ -2388,6 +2388,7 @@ function getStartupControllerApi() {
 function getExecutionCoreApi() {
     if (!registry.executionCoreApi) {
         registry.executionCoreApi = createExecutionCoreApi({
+            readMediaAsset: indexedDbApi.getImageAssetBlob,
             state,
             referenceImageCatalog,
             nodeConfigs: NODE_CONFIGS,
@@ -2562,6 +2563,7 @@ function getWorkflowRuntimeManagerApi() {
             visibleConnectionProjectionMaintenance: registry.connectionProjectionApi.maintenance,
             readWebVideo: web ? indexedDbApi.getImageAssetBlob : null,
             videoAssetExists: web ? mediaAssetExists : undefined,
+            readMediaAsset: indexedDbApi.getImageAssetBlob,
             chatTransport: runtime?.execution?.chatTransport,
             mediaTransport: runtime?.execution?.mediaTransport,
             documentRef: document,

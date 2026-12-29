@@ -37,7 +37,7 @@ function readMediaAssetKeys(node) {
     const videos = node?.data?.videos ?? node?.videos;
     const single = node?.data?.video ?? node?.video;
     const videoKeys = (Array.isArray(videos) && videos.length ? videos.map(video => video?.assetKey)
-        : [single?.assetKey || node?.data?.videoAssetKey || node?.videoAssetKey])
+        : [node?.data?.audioAssetKey || node?.audioAssetKey || single?.assetKey || node?.data?.videoAssetKey || node?.videoAssetKey])
         .filter(key => typeof key === 'string' && key.startsWith('media:'));
     // Existing video-node manifests may already contain the video list. Merge
     // missing occurrences while keeping repeated batch positions and order.

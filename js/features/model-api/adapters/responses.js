@@ -28,7 +28,9 @@ function encode({ request, model, stream, parameters: values, encoding }) {
                 supported(role === 'user', part.type);
                 const { type, source } = part;
                 if (ark && type !== 'file') message.content.push(arkPart(part, uploads, path, true));
-                else if (type === 'file' && source.kind === 'inline') {
+                else if (!ark && type === 'file' && source.kind === 'url') {
+                    message.content.push({ type: 'input_file', file_url: source.url });
+                } else if (type === 'file' && source.kind === 'inline') {
                     message.content.push({ type: 'input_file', filename: part.id || 'attachment', file_data: mediaUrl(source, type) });
                 } else if (type === 'file' || (type === 'image' && ['file', 'asset'].includes(source.kind))) {
                     message.content.push({ type: 'input_' + type, file_id: fileRef(source, uploads, [...path, 'file_id']) });

@@ -15,7 +15,7 @@ async function identity(blob) {
 
 async function asBlob(value) {
     if (value instanceof Blob) return value;
-    if (typeof value !== 'string' || !/^data:(image|video)\//i.test(value)) throw new Error('无效的媒体副本');
+    if (typeof value !== 'string' || !/^data:(image|video|audio)\//i.test(value)) throw new Error('无效的媒体副本');
     return (await fetch(value)).blob();
 }
 
@@ -110,7 +110,7 @@ export function createWebMedia({ siteId, inspect, transact, read }) {
         const unique = new Map();
         for (const value of values) {
             const blob = await asBlob(value);
-            if (!blob.size || !/^(image|video)\//.test(blob.type)) throw new Error('请选择图片或视频');
+            if (!blob.size || !/^(image|video|audio)\//.test(blob.type)) throw new Error('请选择图片、视频或音频');
             const asset_key = await identity(blob);
             assets.push({ asset_key, mime_type: blob.type, size: blob.size });
             unique.set(asset_key, blob);
@@ -236,7 +236,7 @@ export function createWebMedia({ siteId, inspect, transact, read }) {
         const prior = await inspect((_, store) => lookup(store, key));
         if (!supplied && !prior?.blob) return false;
         const blob = supplied || prior.blob;
-        if (prior ? blob.size !== prior.size : !/^(image|video)\//.test(blob.type)) return false;
+        if (prior ? blob.size !== prior.size : !/^(image|video|audio)\//.test(blob.type)) return false;
         if (await identity(blob) !== key) return false;
         const directory = await cacheDirectory(siteId);
         if (!directory && !supplied) return false;

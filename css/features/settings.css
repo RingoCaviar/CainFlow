@@ -1554,3 +1554,11 @@
     font-size: 12px;
     line-height: 1.45;
 }
+
+.object-storage { min-width: 0; }
+.object-storage summary { cursor: pointer; font-weight: 500; }
+.object-storage p, .object-storage [role=status] { font-size: 12px; color: var(--text-secondary); line-height: 1.6; }
+.object-storage [role=status] { margin-inline-start: 6px; }
+.object-storage-fields { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); margin-block: 12px; }
+.object-storage-fields :is(label, select) { min-width: 0; }
+.object-storage output { display: block; margin-top: 8px; }

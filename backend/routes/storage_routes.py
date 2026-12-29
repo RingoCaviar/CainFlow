@@ -96,7 +96,7 @@ def _write_original_file(handler, scope, version):
                 return
             status = 206
         handler.send_response(status)
-        handler.send_header('Content-Type', info['mime'] if info['kind'] in ('image', 'video') else 'application/octet-stream')
+        handler.send_header('Content-Type', info['mime'] if info['kind'] in ('image', 'video', 'audio') else 'application/octet-stream')
         handler.send_header('Content-Length', str(last - first + 1))
         handler.send_header('Accept-Ranges', 'bytes')
         handler.send_header('Cache-Control', 'no-store')

@@ -127,7 +127,7 @@ function intent(options, selected) {
     const { messages, media = [], attachments = [], searchEnabled, systemPrompt, model, thinking } = options;
     const index = messages.findLastIndex(m => m.role === 'user');
     const parts = [...media.map(mediaBlock), ...attachments.map(file =>
-        mediaBlock({ ...file, type: file.mimeType?.startsWith('image/') ? 'image' : 'file' }))];
+        mediaBlock({ ...file, url: file.fileUri ?? file.url, type: file.mimeType?.startsWith('image/') ? 'image' : 'file' }))];
     if (parts.length && index < 0) throw new Error('附件缺少用户消息。');
     return {
         deploymentId: selected.deploymentId, instructions: systemPrompt || undefined,

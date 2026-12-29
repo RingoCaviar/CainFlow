@@ -462,7 +462,7 @@ class StorageService(UndoMediaMixin):
         else:
             single = data.get('video') if data.get('video') is not None else node.get('video')
             key = single.get('assetKey') if isinstance(single, dict) else None
-            video_keys = [key or data.get('videoAssetKey') or node.get('videoAssetKey')]
+            video_keys = [data.get('audioAssetKey') or node.get('audioAssetKey') or key or data.get('videoAssetKey') or node.get('videoAssetKey')]
         available = Counter(normalized)
         for key in video_keys:
             if isinstance(key, str) and key.startswith('media:'):

@@ -325,6 +325,7 @@ export function serializeRuntimeNode(node, doc) {
         serialized.importMode = 'original';
         serialized.fileImport = reference ? { ...reference } : null;
     } else if (node.type === 'ImageImport') {
+        if (node.data?.audioAssetKey) serialized.audioAssetKey = node.data.audioAssetKey;
         if (node.data?.videoAssetKey) serialized.videoAssetKey = node.data.videoAssetKey;
         serialized.importMode = readElementControlValue(doc, `${node.id}-import-mode`, node.importMode || 'upload');
         serialized.imageUrl = readElementControlValue(doc, `${node.id}-url-input`, node.imageUrl || '');
@@ -685,6 +686,7 @@ export function createWorkflowRuntimeManager({
     windowRef = window,
     readWebVideo,
     videoAssetExists,
+    readMediaAsset,
     chatTransport,
     mediaTransport,
     fetchRef = fetch
@@ -2089,6 +2091,7 @@ export function createWorkflowRuntimeManager({
 
         const runtimeExecutionCoreApi = createExecutionCoreApi({
             videoAssetExists,
+            readMediaAsset,
             chatTransport,
             mediaTransport,
             showTextDraft(id, text) {

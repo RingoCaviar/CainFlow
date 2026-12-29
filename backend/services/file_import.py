@@ -60,6 +60,7 @@ IMAGE_MIME = {
     '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
     '.gif': 'image/gif', '.avif': 'image/avif', '.bmp': 'image/bmp', '.svg': 'image/svg+xml',
 }
+AUDIO_MIME = {'.mp3': 'audio/mpeg', '.wav': 'audio/wav'}
 VIDEO_MIME = {'.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime',
               '.m4v': 'video/mp4', '.mkv': 'video/x-matroska', '.avi': 'video/x-msvideo'}
 MAX_IMAGE_BYTES = 24 * 1024 * 1024
@@ -223,8 +224,8 @@ class FileImports:
     def _info(path, info, version):
         suffix = path.suffix.lower()
         kind = ('text' if suffix in TEXT_EXTENSIONS else 'image' if suffix in IMAGE_MIME
-                else 'video' if suffix in VIDEO_MIME else 'file')
-        mime = IMAGE_MIME.get(suffix) or VIDEO_MIME.get(suffix) or (
+                else 'video' if suffix in VIDEO_MIME else 'audio' if suffix in AUDIO_MIME else 'file')
+        mime = IMAGE_MIME.get(suffix) or VIDEO_MIME.get(suffix) or AUDIO_MIME.get(suffix) or (
             'text/plain' if kind == 'text' else mimetypes.guess_type(path.name)[0] or 'application/octet-stream'
         )
         return {
@@ -290,7 +291,7 @@ class FileImports:
             return self._info(path, snapshot, current)
 
     def read_value(self, workflow, node, reference, kind, version=None):
-        if kind in ('original', 'file', 'video'):
+        if kind in ('original', 'file', 'video', 'audio'):
             with self.open_content(workflow, node, reference, version) as (_, info):
                 if kind != 'original' and kind != info['kind']:
                     raise FileImportError('原文件类型与输出端口不兼容。', 'type_conflict')

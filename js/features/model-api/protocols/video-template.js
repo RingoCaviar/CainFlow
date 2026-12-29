@@ -44,6 +44,15 @@ function mediaUrl(value, type) {
     return value;
 }
 
+function referenceValue(input) {
+    const { type, source } = input;
+    if (source.kind === 'file' && ['[已连接视频]', '[已连接音频]'].includes(source.value)) return source.value;
+    if (type === 'audio' && source.kind === 'inline' && /^data:audio\/(mpeg|wav);base64,[A-Za-z0-9+/]+=*$/i.test(source.value)) {
+        return source.value;
+    }
+    return mediaUrl(source.value, type);
+}
+
 function flag(value, key) {
     ensure([true, false, 'true', 'false'].includes(value), key + ' 必须为布尔值。');
     return value === true || value === 'true';
@@ -62,7 +71,7 @@ function muse(spec, model, prompt, inputs, params) {
     if (images.length) body.input_reference = mediaUrl(images[0].source.value, 'image');
     const videos = inputs.filter(i => i.type === 'video');
     ensure(!inputs.some(i => i.type === 'audio') && (!videos.length || spec.video), '该 Muse 模型不支持当前参考素材。');
-    if (videos.length) body.reference_videos = videos.map(i => mediaUrl(i.source.value, i.type));
+    if (videos.length) body.reference_videos = videos.map(referenceValue);
     if (params.resolution) body.resolution = params.resolution;
     return body;
 }
@@ -82,7 +91,7 @@ function ark(spec, model, prompt, inputs, p) {
     for (const input of inputs) {
         const type = input.type + '_url';
         ensure(Object.hasOwn(roles, input.role), '不支持此素材类型。');
-        content.push({ type, role: roles[input.role], [type]: { url: mediaUrl(input.source.value, input.type) } });
+        content.push({ type, role: roles[input.role], [type]: { url: referenceValue(input) } });
     }
     const body = { model, content };
     for (const key of ['generate_audio', 'watermark', 'return_last_frame', 'draft']) {

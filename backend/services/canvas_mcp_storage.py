@@ -483,7 +483,8 @@ def _copy_node_with_missing_media(node, missing):
         single = (video.get('assetKey') if isinstance(video, dict) else None)
         primary = ([row.get('assetKey') for row in videos if isinstance(row, dict)] if videos else
                    [node.get('imageImportAssetKey') or data.get('imageImportAssetKey') or single
-                    or data.get('videoAssetKey') or node.get('videoAssetKey')])
+                    or data.get('videoAssetKey') or node.get('videoAssetKey')
+                     or data.get('audioAssetKey') or node.get('audioAssetKey')])
 
     def unavailable(key):
         return isinstance(key, str) and key in missing
@@ -499,7 +500,7 @@ def _copy_node_with_missing_media(node, missing):
     missing_slots = [{'position': i, 'assetKey': key} for i, key in enumerate(primary) if unavailable(key)]
     for holder in (node, data):
         retain_keys(holder, 'mediaAssetKeys')
-        for field in ('imageImportAssetKey', 'imageAssetKey', 'videoAssetKey'):
+        for field in ('imageImportAssetKey', 'imageAssetKey', 'videoAssetKey', 'audioAssetKey'):
             if unavailable(holder.get(field)):
                 holder.pop(field)
         video = holder.get('video')

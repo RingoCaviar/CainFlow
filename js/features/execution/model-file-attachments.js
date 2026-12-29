@@ -1,3 +1,4 @@
+import { storageSettings, storeReference } from '../media/object-storage.js';
 import { isOriginalFileUrl } from '../workflow/file-import.js';
 
 export const FILE_ATTACHMENTS_PORT = 'fileAttachments';
@@ -44,7 +45,7 @@ export function previewFileAttachments(files) {
     return files.map(({ name, mimeType, size }) => ({ name, mimeType, size }));
 }
 
-async function readLocalAttachment(file, signal) {
+async function readLocalBytes(file, signal) {
     if (!isOriginalFileUrl(file.url)) throw fileAttachmentError('文件附件没有可用的原文件引用，请重新定位原件。');
     const response = await fetch(file.url, { cache: 'no-store', signal });
     if (!response.ok) {
@@ -53,6 +54,11 @@ async function readLocalAttachment(file, signal) {
     }
     const bytes = new Uint8Array(await response.arrayBuffer());
     if (bytes.byteLength !== file.size) throw fileAttachmentError('原文件在读取期间发生变化，请重新运行。');
+    return bytes;
+}
+
+async function readLocalAttachment(file, signal) {
+    const bytes = await readLocalBytes(file, signal);
     if (typeof bytes.toBase64 === 'function') return bytes.toBase64();
     let binary = '';
     for (let start = 0; start < bytes.length; start += 0x8000) {
@@ -64,12 +70,21 @@ async function readLocalAttachment(file, signal) {
 export async function prepareModelFileAttachments(input, options, { signal, read = readLocalAttachment } = {}) {
     const files = Array.isArray(input) ? input : input ? [input] : [];
     checkModelFileAttachments(files, options);
+    const { provider, protocol } = options;
+    const useStorage = provider && ['google', 'responses'].includes(protocol) && storageSettings(provider)?.files;
     const prepared = [];
     for (const file of files) {
         if (!file?.fileImport?.id || !file.version || !file.name || !Number.isSafeInteger(file.size)) {
             throw fileAttachmentError('文件附件缺少原文件引用，请重新定位原件。');
         }
         try {
+            if (useStorage) {
+                const mimeType = modelFileMime(file);
+                const bytes = await readLocalBytes(file, signal);
+                const fileUri = await storeReference(provider, new Blob([bytes], { type: mimeType }), signal);
+                prepared.push({ name: file.name, mimeType, size: bytes.byteLength, fileUri });
+                continue;
+            }
             const data = await read(file, signal);
             if (!data) throw fileAttachmentError('未读取到原件数据。');
             prepared.push({ name: file.name, mimeType: modelFileMime(file), size: file.size, data });

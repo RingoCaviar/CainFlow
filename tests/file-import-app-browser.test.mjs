@@ -587,6 +587,21 @@ test('official OpenAI receives a TXT through Responses even when local preview i
             type: 'input_file', filename: 'notes.txt', file_data: 'data:text/plain;base64,/wD+'
         });
         await app.waitFor("document.querySelector('#chat').textContent.includes('Responses 已收到原件')");
+        await app.evaluate(`(async () => {
+            const { configureStorage } = await import('./js/features/media/object-storage.js');
+            configureStorage({ id:'p', endpoint:'https://api.openai.com/v1' }, {
+                endpoint:'https://objects.invalid', bucket:'testing', region:'auto', ttl:60, prefix:'test',
+                accessKey:'example', secretKey:'local-only', files:true
+            });
+            window.sentAttachment = null;
+        })()`);
+        await app.waitFor('document.getElementById("btn-stop").disabled');
+        await app.evaluate(runWorkflowShortcut);
+        await app.waitFor('Boolean(window.sentAttachment)');
+        const attachment = await app.evaluate('window.sentAttachment');
+        assert.equal(attachment.type, 'input_file');
+        assert.equal(new URL(attachment.file_url).origin, 'https://objects.invalid');
+        assert.deepEqual(await app.evaluate('window.uploadedFile'), [255, 0, 254]);
         await app.evaluate("window.sourceVersion = 'v2'; void 0");
         await app.waitFor("document.querySelector('#file [data-file-import-preview]')?.value === '恢复预览'");
         assert.equal(await app.evaluate("document.querySelector('#file [data-file-import-status]').hidden"), true);
@@ -604,6 +619,13 @@ test('official OpenAI receives a TXT through Responses even when local preview i
             }
             if (String(url).startsWith('/api/storage/file-imports/content?')) {
                 return Promise.resolve(new Response(new Uint8Array([255, 0, 254])));
+            }
+            if (String(url).startsWith('https://objects.invalid/')) {
+                if (options.method === 'PUT') return options.body.arrayBuffer().then(bytes => {
+                    window.uploadedFile = [...new Uint8Array(bytes)];
+                    return new Response('');
+                });
+                return Promise.resolve(new Response('x', { status: window.uploadedFile ? 206 : 404 }));
             }
             if (url === '/proxy') {
                 window.attachmentTarget = atob(new Headers(options.headers).get('x-target-url-b64'));
@@ -924,7 +946,7 @@ test('a portrait original keeps its preview inside the Import card and opens fil
         })()`);
         assert.deepEqual(sourceActions, [
             ['更换本地原件', '随本地原件更新', true],
-            ['导入图片副本', '原件移走后仍可用', true]
+            ['导入媒体副本', '原件移走后仍可用', true]
         ]);
         for (const [width, height] of [[1100, 820], [360, 440]]) {
             await app.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });

@@ -141,7 +141,8 @@ function commercePartialCompletionNotice(results) {
 }
 
 function isUnbatchedImageInput(node, portName) {
-    return isMultiConnectionInput(node?.type, portName) || (node?.type === 'ImageGenerate' && portName === 'mask')
+    return (node?.type === 'VideoGenerate' && ['video', 'audio'].includes(portName))
+        || isMultiConnectionInput(node?.type, portName) || (node?.type === 'ImageGenerate' && portName === 'mask')
         || (['ImageResize', 'ColorReset', 'CameraControl', 'ProductRetouch'].includes(node?.type) && portName === 'image')
         || (node?.type === 'ImageCompare' && ['imageA', 'imageB'].includes(portName));
 }
@@ -630,7 +631,7 @@ export function createWorkflowRunnerApi({
         }
         if (node?.type === 'ImageImport') {
             const data = node.data && typeof node.data === 'object' ? node.data : {};
-            if (data.videoAssetKey) return { ...data };
+            if (data.videoAssetKey || data.audioAssetKey) return { ...data };
             const preserved = {};
             if (data.image || node.imageData) preserved.image = data.image || node.imageData;
             const importAssetKey = getPrimaryImageImportMediaAssetReference(node);
@@ -1231,11 +1232,13 @@ export function createWorkflowRunnerApi({
             if (!originalReaders.has(plan)) originalReaders.set(plan, createFileImportRunReader(getActiveWorkflowId()));
             return originalReaders.get(plan)(original, portName, toNode);
         }
+        if (portName === 'audio' && fromNode.data?.audioAssetKey) return { assetKey: fromNode.data.audioAssetKey };
         if (portName === 'video') {
             const videos = Array.isArray(fromNode.data?.videos) && fromNode.data.videos.length > 0
                 ? fromNode.data.videos
                 : fromNode.data?.video;
             if (videos) return videos;
+            if (fromNode.data?.videoAssetKey) return { assetKey: fromNode.data.videoAssetKey };
         }
         if (portName === 'image') {
             if (fromNode.type === 'ECommerceImageSet') {
@@ -1564,6 +1567,12 @@ export function createWorkflowRunnerApi({
         }
 
         if (node?.type === 'VideoGenerate') {
+            for (const edge of connections) {
+                const port = edge.to.port;
+                if (['video', 'audio'].includes(port) && !inputs[port] && state.nodes.get(edge.from.nodeId)?.enabled !== false) {
+                    throw Error(port === 'audio' ? '未读取到已连接的参考音频。' : '未读取到已连接的参考视频。');
+                }
+            }
             const record = prepareVideoExecutionInput(node, inputs, connections);
             if (record && !record.valid) {
                 const primary = record.diagnostics[0];
@@ -3088,7 +3097,7 @@ export function createWorkflowRunnerApi({
         const emptyImageNodes = [];
         for (const nid of order) {
             const node = state.nodes.get(nid);
-            if (node?.enabled !== false && node?.type === 'ImageImport' && !node.data?.videoAssetKey
+            if (node?.enabled !== false && node?.type === 'ImageImport' && !node.data?.audioAssetKey && !node.data?.videoAssetKey
                 && !isOriginalFileImport(node) && !(await restoreImageImportOutput(node))) {
                 emptyImageNodes.push(nid);
             }

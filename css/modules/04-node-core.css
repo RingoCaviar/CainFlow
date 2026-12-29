@@ -1192,6 +1192,10 @@ html.animations-disabled .node.parameter-brush-applied-highlight {
     --port-color: var(--port-image);
 }
 
+.port-dot.type-audio {
+    --port-color: var(--accent-purple);
+}
+
 .port-dot.type-video {
     --port-color: var(--accent-cyan);
 }

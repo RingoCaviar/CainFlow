@@ -1,15 +1,16 @@
 import { videoCases, setVideoParameters, checkVideoPreview, expectedWithPhoto,
-    connectVideoFixtures, attachVideoReference, verifyPlayback } from './fixtures/model-api/openlux-video.mjs';
+    connectVideoFixtures, attachVideoReference, verifyPlayback, localReferences, exerciseReferences } from './fixtures/model-api/openlux-video.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { setTimeout as pause } from 'node:timers/promises';
 import { withSite } from './helpers/web-site.mjs';
 import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
 import { makeVideo } from './helpers/web-test-video.mjs';
 
 const key = 'test-web-video-secret';
 
-async function setup({ evaluate, waitFor, click }, endpoint, { modelId = 'Model.Example', protocolId = 'veo-openai' } = {}) {
+async function setup({ evaluate, waitFor, click }, endpoint, { modelId = 'Model.Example', protocolId = 'veo-openai', localMedia = false } = {}) {
     await click('#btn-settings');
     await click('#btn-add-provider');
     await click('#remember-provider-key');
@@ -41,7 +42,8 @@ async function setup({ evaluate, waitFor, click }, endpoint, { modelId = 'Model.
     await waitFor('document.querySelector("#toolbar-workflow-name").textContent === "Video" && document.querySelector("#workflow-name-dialog").classList.contains("hidden")');
     const nodes = [{id:'movie',type:'VideoGenerate',prompt:'Example',x:200,y:100},{id:'save',type:'ImageSave',x:660,y:120}];
     const connections = [{id:'clip',type:'video',from:{nodeId:'movie',port:'video'},to:{nodeId:'save',port:'video'}}];
-    if (protocolId.startsWith('openlux-')) connectVideoFixtures(nodes, connections, protocolId);
+    if (localMedia) localReferences(nodes, connections);
+    else if (protocolId.startsWith('openlux-')) connectVideoFixtures(nodes, connections, protocolId);
     await evaluate(`(() => {
         const source = document.querySelector('#import-file');
         const files = new DataTransfer();
@@ -127,9 +129,16 @@ async function readState(app) {
 }
 
 async function reopen({ send, waitFor, evaluate, click }) {
-    const before = await evaluate('performance.timeOrigin');
+    // Wait for the new document before evaluating JS. During reload the old context can disappear mid-command.
+    const loader = async () => (await send('Page.getFrameTree')).frameTree.frame.loaderId;
+    const before = await loader();
     await send('Page.reload');
-    await waitFor(`performance.timeOrigin !== ${before} && (window.__cainflowAppReady || document.body.innerText.includes("保存节点已弃用"))`);
+    const deadline = Date.now() + 10000;
+    while (await loader() === before) {
+        if (Date.now() >= deadline) throw Error('Web video page did not reload');
+        await pause(40);
+    }
+    await waitFor('window.__cainflowAppReady || document.body?.innerText.includes("保存节点已弃用")');
     if (await evaluate('document.body.innerText.includes("保存节点已弃用")')) await click('#app-action-dialog [data-dialog-style-1-action=cancel]');
     await waitFor('window.__cainflowAppReady && !!document.querySelector("#movie-resume-video")');
 }
@@ -326,3 +335,9 @@ for (const template of videoCases) {
             template.protocolId === 'openlux-muse' ? template.path + '/job-15/content' : '/temporary?token=private']);
     }));
 }
+
+test('Web imports audio and video, previews without upload, then runs and reloads', async t => withSite('/preview/', async app => {
+    const { mode, calls } = await startSite(t, app, { ...videoCases[1], localMedia: true });
+    mode.queued = false;
+    await exerciseReferences(t, app, calls, () => mode.body, reopen);
+}));

@@ -266,6 +266,7 @@ class FileImportTests(unittest.TestCase):
             registry = FileImports(root / 'app-data')
             for name, kind, mime in [
                 ('example.png', 'image', 'image/png'), ('example.mp4', 'video', 'video/mp4'),
+                ('example.mp3', 'audio', 'audio/mpeg'), ('example.wav', 'audio', 'audio/wav'),
                 ('example.pdf', 'file', 'application/pdf'),
             ]:
                 original = root / name

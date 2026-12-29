@@ -157,6 +157,9 @@ function getTextMergeInputPorts(restoreData = {}) {
 }
 
 export function getDynamicNodePorts(type, direction, restoreData) {
+    if (direction === 'outputs' && type === 'ImageImport' && restoreData?.audioAssetKey) {
+        return [{ name: 'audio', type: 'audio', label: '音频输出' }];
+    }
     if (direction === 'outputs' && type === 'ImageImport' && restoreData?.videoAssetKey) {
         return [{ name: 'video', type: 'video', label: '视频输出' }];
     }
@@ -428,15 +431,15 @@ function renderImageImportBody(id, restoreData) {
             </div>
             <button type="button" class="select-file-btn" id="${id}-select-btn" aria-labelledby="${id}-select-label">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-                <span class="image-import-action-label" id="${id}-select-label">选择图片</span>
+                <span class="image-import-action-label" id="${id}-select-label">选择图片、视频或音频</span>
                 <span class="image-import-action-hint" id="${id}-select-hint" hidden>${originalFileHint}</span>
             </button>
             <button type="button" class="select-file-btn image-import-action" data-image-import-copy hidden
                     aria-labelledby="${id}-copy-label" aria-describedby="${id}-copy-hint">
-                <span class="image-import-action-label" id="${id}-copy-label">${isWebPage() ? '导入图片或视频副本' : '导入图片副本'}</span>
+                <span class="image-import-action-label" id="${id}-copy-label">导入媒体副本</span>
                 <span class="image-import-action-hint" id="${id}-copy-hint">原件移走后仍可用</span>
             </button>
-            <input type="file" accept="${isWebPage() ? 'image/*,video/*' : 'image/*'}" id="${id}-file" style="display:none" />
+            <input type="file" accept="image/*,video/*,audio/mpeg,audio/wav,.mp3,.wav" id="${id}-file" style="display:none" />
             <div class="original-file-import">
                 <div class="file-drop-zone original-file-preview" hidden>
                     <textarea class="text-node-editor" data-file-import-preview aria-label="原文件内容" placeholder="原文件为空" readonly hidden></textarea>

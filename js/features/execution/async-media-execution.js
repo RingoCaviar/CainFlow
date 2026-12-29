@@ -1,7 +1,8 @@
+import { createVideoReferences } from './video-references.js';
 import { protocolCatalog } from '../model-api/index.js';
 import { recordModelDelivery } from './model-runtime.js';
 import { buildVideoSubmission } from './media-input-plan.js';
-import { requestMedia, checkMediaRejection, isUncertainDelivery } from './provider-access.js';
+import { parseMediaResponse, requestMedia, checkMediaRejection, isUncertainDelivery } from './provider-access.js';
 /**
  * 图片/视频异步任务执行模块。
  *
@@ -113,6 +114,7 @@ export function createAsyncMediaExecutionApi({
     saveImageGenerationHistoryEntry,
     saveVideoGenerationHistoryEntry = async () => {},
     videoAssetExists,
+    readMediaAsset,
     persistVideoGenerationResults = async () => [],
     getNodeGenerationDurationSeconds,
     getImageHistorySidebarActive = () => false,
@@ -123,6 +125,31 @@ export function createAsyncMediaExecutionApi({
     onNodeResultUpdated = () => {},
     requestNodeFit = () => {}
 }) {
+    const references = createVideoReferences({ readMediaAsset, blobToDataUrl, fetchRef, refreshLink });
+
+    // Re-query only an upstream task with its original authorization. Never submit a new generation here.
+    async function refreshLink({ nodeId, provider }, item, signal) {
+        if (!item.id || !item.assetKey) return;
+        const edge = state.connections.find(edge => edge.to.nodeId === nodeId && edge.to.port === 'video');
+        const source = state.nodes.get(edge?.from.nodeId);
+        const binding = source?.data?.mediaTaskBinding;
+        if (!binding?.localTaskId || binding.providerId !== provider.id) return;
+        const copy = { data: { mediaTaskBinding: binding } };
+        const { apiCfg, modelCfg } = resolveMediaTask(copy, state, item.id);
+        const task = copy.data.mediaTaskBinding;
+        if (!usesResultLink(modelCfg) || (task.assetId && task.assetId !== item.assetKey)) return;
+        const url = resolveProviderUrl(apiCfg, modelCfg, 'video', { action: 'query', videoId: item.id });
+        const response = await requestMedia(fetchRef, apiCfg, url, 'poll', {
+            executionId: task.executionId, selectedProtocol: modelCfg.protocolId, method: 'GET', signal
+        }, mediaTransport);
+        if (!response.ok) { await response.body?.cancel(); return; }
+        const result = await parseMediaResponse(response, JSON.parse, modelCfg);
+        const protocol = getEffectiveProtocol(modelCfg, apiCfg);
+        if (extractVideoTaskId(result, protocol) !== item.id ||
+            !['completed', 'succeeded', 'success'].includes(extractVideoStatus(result, protocol))) return;
+        return extractVideoResult(result, protocol).url;
+    }
+
     function recordProviderNodeRequest(node, apiCfg, modelCfg, url, responseOrOptions = {}, options = {}) {
         const response = responseOrOptions && typeof responseOrOptions === 'object' && 'ok' in responseOrOptions
             ? responseOrOptions
@@ -1102,6 +1129,7 @@ export function createAsyncMediaExecutionApi({
             const cachedVideoBlob = await saveVideoGenerationToHistory(node, finalResult, modelCfg, signal, apiCfg);
             const persistentKeys = await persistVideoOutputs(node, [cachedVideoBlob], modelCfg, signal);
             if (persistentKeys.length === 1) finalResult.videoAssetKey = persistentKeys[0];
+            if (usesResultLink(modelCfg)) references.remember(apiCfg, finalResult);
             if (mediaTransport?.direct) finalResult.videoUrl = showVideoBlob(node, persistentKeys[0], cachedVideoBlob);
             else if (usesResultLink(modelCfg) && finalResult.videoAssetKey) finalResult.videoUrl = getVideoResultSource(finalResult);
             if (cachedVideoBlob instanceof Blob && !(finalResult.videoBlob instanceof Blob)) {
@@ -1220,7 +1248,8 @@ export function createAsyncMediaExecutionApi({
         const userPrompt = executionInput.prompt;
         const systemPrompt = String(controls.protocolParams?.systemPrompt || '').trim();
         const prompt = systemPrompt ? systemPrompt + '\n' + userPrompt : userPrompt;
-        const requestBody = buildVideoSubmission({ model: modelCfg, provider: apiCfg, prompt, inputs: executionInputs, settings: controls });
+        const options = { nodeId: id, model: modelCfg, provider: apiCfg, prompt, inputs: executionInputs, settings: controls,
+            progress: text => updateVideoGenerationStatus(id, text, 'progress') };
         const generationCountValue = controls.generationCount ?? 1;
         const generationCount = Math.max(1, parseInt(generationCountValue, 10) || 1);
         const offset = batchIndex == null
@@ -1230,6 +1259,9 @@ export function createAsyncMediaExecutionApi({
 
         if (!apiCfg.modelAccess) throw new Error('请在设置中检查供应商连接和密钥。');
         if (!prompt.trim()) throw new Error('请输入提示词');
+        const requestBody = await references.prepare(options, signal, buildVideoSubmission);
+        const diagnosticBody = executionInputs.video || executionInputs.audio
+            ? buildVideoSubmission({ ...options, preview: true }) : requestBody;
 
         const results = [];
         const cachedVideoBlobs = [];
@@ -1244,7 +1276,7 @@ export function createAsyncMediaExecutionApi({
             logRequestToPanel(
                 generationCount > 1 ? `视频请求发送: ${modelCfg.name} (${index + 1}/${generationCount})` : `视频请求发送: ${modelCfg.name}`,
                 url,
-                requestBody,
+                diagnosticBody,
                 {
                     nodeId: id,
                     nodeType: 'VideoGenerate',
@@ -1256,7 +1288,7 @@ export function createAsyncMediaExecutionApi({
                 apiCfg,
                 modelCfg,
                 url,
-                requestBody
+                requestBody: diagnosticBody
             };
             let receivedSuccess = false;
             const createResultPayload = await runTrackedProviderRequest(node, apiCfg, modelCfg, url, async () => {
@@ -1268,13 +1300,14 @@ export function createAsyncMediaExecutionApi({
                 }, mediaTransport);
 
                 if (!response.ok) {
-                    const t = await response.text();
+                    const raw = await response.text();
+                    const t = /X-Amz-(Signature|Credential)|data:audio/i.test(raw) ? '供应商拒绝了参考素材，请核对文件格式、大小和读取权限。' : raw;
                     const errorContext = buildProviderErrorContext(apiCfg, modelCfg, url);
                     checkMediaRejection(modelCfg, response, t);
                     const err = new Error(formatProxyErrorMessage(response.status, t, '视频创建失败', errorContext));
                     err.serverResponse = {
                         url,
-                        requestBody,
+                        requestBody: diagnosticBody,
                         status: response.status,
                         body: t
                     };
@@ -1359,6 +1392,7 @@ export function createAsyncMediaExecutionApi({
             if (mediaTransport?.direct) {
                 const [assetKey] = await persistVideoOutputs(node, [cachedVideoBlob], modelCfg, signal);
                 finalResult.videoAssetKey = assetKey;
+                if (usesResultLink(modelCfg)) references.remember(apiCfg, finalResult);
                 finalResult.videoUrl = showVideoBlob(node, assetKey, cachedVideoBlob);
                 publishTask(node, assetKey, task);
                 commitVideoGenerateOutputs(node, finalResult);
@@ -1378,7 +1412,10 @@ export function createAsyncMediaExecutionApi({
             if (persistentKeys.length === results.length) {
                 results.forEach((result, index) => {
                     result.videoAssetKey = persistentKeys[index];
-                    if (usesResultLink(modelCfg)) result.videoUrl = getVideoResultSource(result);
+                    if (usesResultLink(modelCfg)) {
+                        references.remember(apiCfg, result);
+                        result.videoUrl = getVideoResultSource(result);
+                    }
                 });
             }
             commitVideoGenerateOutputs(node, lastResult);

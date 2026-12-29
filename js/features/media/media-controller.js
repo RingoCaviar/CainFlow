@@ -1346,7 +1346,7 @@ export function createMediaControllerApi({
     async function syncImageImportSourceState(nodeId, options = {}) {
         const { refreshDependents = false } = options;
         const node = getNodeById(nodeId);
-        if (!node || node.type !== 'ImageImport' || node.importMode === 'original' || node.data?.videoAssetKey) return null;
+        if (!node || node.type !== 'ImageImport' || node.importMode === 'original' || node.data?.audioAssetKey || node.data?.videoAssetKey) return null;
 
         node.data = node.data || {};
         node.importMode = node.importMode === 'url' ? 'url' : 'upload';
@@ -2641,7 +2641,7 @@ export function createMediaControllerApi({
                 const node = getNodeById(id);
                 if (!modeInput || !node) return;
                 const nextMode = btn.dataset.mode || 'upload';
-                if (node.importMode === 'original' || node.data?.videoAssetKey) {
+                if (node.importMode === 'original' || node.data?.audioAssetKey || node.data?.videoAssetKey) {
                     const editingDraft = nextMode === 'url';
                     if (editingDraft === Boolean(node.editingImportUrl)) return;
                     node.editingImportUrl = editingDraft;
@@ -2687,8 +2687,8 @@ export function createMediaControllerApi({
         fileInput.addEventListener('change', (e) => {
             const file = e.target.files[0];
             if (!file) return;
-            if (file.type.startsWith('video/') && isWebPage(documentRef.defaultView)) {
-                const write = importVideoCopy(id, file).catch(() => showToast('视频副本保存失败，原内容已保留。请重试。', 'error'));
+            if (file.type.startsWith('video/') || file.type.startsWith('audio/')) {
+                const write = importMediaCopy(id, file).catch(() => showToast('媒体副本保存失败，原内容已保留。请重试。', 'error'));
                 pendingImageImportWrites.add(write);
                 void write.finally(() => pendingImageImportWrites.delete(write));
             } else loadImageFile(id, file);
@@ -2830,16 +2830,21 @@ export function createMediaControllerApi({
         });
     }
 
-    async function importVideoCopy(id, file) {
+    async function importMediaCopy(id, file) {
         const node = getNodeById(id);
         if (!node || isNodeRunning(id)) return;
         const workflowId = getActiveWorkflowId();
         const token = node.imageImportWriteToken = (node.imageImportWriteToken || 0) + 1;
+        const audio = file.type.startsWith('audio/');
+        if (audio && !['audio/mpeg', 'audio/wav', 'audio/x-wav', 'audio/mp3'].includes(file.type)) {
+            showToast('参考音频请使用 MP3 或 WAV 文件。', 'warning');
+            return;
+        }
         const asset = await saveWorkflowImportMediaAsset(file, workflowId, id);
-        if (!asset?.asset_key) throw new Error('视频副本保存失败');
+        if (!asset?.asset_key) throw new Error('媒体副本保存失败');
         const isCurrentDraft = () => getNodeById(id) === node && node.imageImportWriteToken === token
             && workflowId === getActiveWorkflowId();
-        if (!isCurrentDraft() || !await node.changeFromOriginalFile('upload', { videoAssetKey: asset.asset_key, isCurrentDraft })) {
+        if (!isCurrentDraft() || !await node.changeFromOriginalFile('upload', { [audio ? 'audioAssetKey' : 'videoAssetKey']: asset.asset_key, isCurrentDraft })) {
             await cancelWorkflowNodeMediaOperation?.(workflowId, id, asset.mediaOperationId);
             return;
         }
@@ -2879,7 +2884,7 @@ export function createMediaControllerApi({
                 node.data ||= {};
                 node.data.image = data;
             };
-            if (node.importMode === 'original' || node.data?.videoAssetKey || isWebPage(documentRef.defaultView)) {
+            if (node.importMode === 'original' || node.data?.audioAssetKey || node.data?.videoAssetKey || isWebPage(documentRef.defaultView)) {
                 try {
                     await persistImageImportData(nodeId, node, data, async () => {
                         if (node.originalSourceVersion !== originalSourceVersion || !await node.changeFromOriginalFile?.('upload')) return false;

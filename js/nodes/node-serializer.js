@@ -152,6 +152,7 @@ export function createNodeSerializer({ state, documentRef }) {
                 serialized.importMode = 'original';
                 serialized.fileImport = node.fileImport ? { ...node.fileImport } : null;
             } else if (node.type === 'ImageImport') {
+                if (node.data?.audioAssetKey) serialized.audioAssetKey = node.data.audioAssetKey;
                 if (node.data?.videoAssetKey) serialized.videoAssetKey = node.data.videoAssetKey;
                 if (node.agentReferenceSource) serialized.agentReferenceSource = { ...node.agentReferenceSource };
                 serialized.importMode = documentRef.getElementById(`${id}-import-mode`)?.value || node.importMode || 'upload';

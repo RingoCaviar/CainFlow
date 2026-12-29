@@ -13,6 +13,8 @@ export const videoGenerateNode = {
         { name: 'image_3', type: 'image', label: '参考图 1' },
         { name: 'image_4', type: 'image', label: '参考图 2' },
         { name: 'image_5', type: 'image', label: '参考图 3' },
+        { name: 'video', type: 'video', label: '参考视频' },
+        { name: 'audio', type: 'audio', label: '参考音频' },
         { name: 'params', type: 'params', label: '自定义参数' }
     ],
     outputs: [{ name: 'video', type: 'video', label: '视频输出' }],

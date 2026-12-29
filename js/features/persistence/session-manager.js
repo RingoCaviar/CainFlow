@@ -77,7 +77,7 @@ export function createSessionManagerApi({
             if (originalKeys.every((key) => available.has(key))) return original;
             const node = { ...original, data: original.data ? { ...original.data } : undefined };
             const videoKeys = new Set([original, original.data].filter(Boolean).flatMap(holder => [
-                holder.videoAssetKey, holder.video?.assetKey,
+                holder.audioAssetKey, holder.videoAssetKey, holder.video?.assetKey,
                 ...(Array.isArray(holder.videos) ? holder.videos.map(video => video?.assetKey) : []),
                 ...(original.type === 'VideoGenerate' && Array.isArray(holder.mediaAssetKeys) ? holder.mediaAssetKeys : [])
             ]));

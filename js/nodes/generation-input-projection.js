@@ -1,3 +1,4 @@
+import { videoTemplate } from '../features/model-api/index.js';
 import { resolveDeclarativeProtocolVariant } from '../features/execution/protocols/declarative-protocol-schema.js';
 import { ARK_VIDEO_PROTOCOL_ID } from '../features/execution/protocols/video-protocol-compiler.js';
 
@@ -85,6 +86,13 @@ export function resolveGenerationInputProjection({ protocol, modelId, taskType }
         });
     });
 
+    const template = taskType === 'video' && videoTemplate(protocol.id, modelId);
+    if (template?.matched) {
+        for (const type of template.family ? ['video', 'audio'] : template.video ? ['video'] : []) {
+            ports.push({ id: type, type, label: type === 'video' ? '参考视频' : '参考音频',
+                multiple: false, required: false, maxCount: null });
+        }
+    }
     const promptPortIds = ports
         .filter((port) => port.type === 'text' && port.required)
         .map((port) => port.id);
@@ -165,8 +173,8 @@ export function getProjectedInputValidationReason(projection, connections = []) 
 
 export function applyGenerationInputProjection(root, projection) {
     if (!root) return;
-    const ports = new Map((projection?.ports || []).filter((port) => port.type === 'image').map((port) => [port.id, port]));
-    root.querySelectorAll('.node-port.input[data-type="image"]').forEach((element) => {
+    const ports = new Map((projection?.ports || []).map((port) => [port.id, port]));
+    root.querySelectorAll('.node-port.input:is([data-type="image"], [data-type="video"], [data-type="audio"])').forEach((element) => {
         const descriptor = ports.get(element.dataset.port);
         element.classList.toggle('hidden', !descriptor);
         if (!descriptor) return;
