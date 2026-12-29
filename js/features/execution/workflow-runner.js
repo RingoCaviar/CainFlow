@@ -64,6 +64,11 @@ import { orderImageReferenceConnections } from '../../nodes/image-reference-proj
 import { findPromptImageMentions } from '../../nodes/prompt-image-mentions.js';
 
 function originalVideoFailure(error, status) {
+    // Use fixed local messages only. Raw errors and port details may contain original file data.
+    const code = error?.videoInputDiagnostic?.code;
+    if (code === 'missing-prompt' || code === 'unloaded-reference-image') {
+        return getVideoInputDiagnosticMessage({ code });
+    }
     if (error?.deliveryStage === 'acquire') return '视频已生成，下载失败。请恢复原任务重试下载。';
     if (error?.deliveryStage === 'save') return '视频已生成，保存失败。请检查存储空间后恢复原任务。';
     if (error?.failureCategory === 'timeout') return '视频进度查询超时，请恢复原任务。';
@@ -154,10 +159,14 @@ export function buildInputBatches(node, inputs) {
 export function getNodePromptValue(node, documentRef = document) {
     if (!node?.id) return '';
 
+    if (node.type === 'VideoGenerate') {
+        // An empty live field means the user cleared it. Only fall back to drafts without a field.
+        const field = documentRef.querySelector?.(`#${node.id} [data-protocol-prompt="true"]`)
+            ?? documentRef.getElementById(`${node.id}-param-prompt`);
+        if (typeof field?.value === 'string') return field.value;
+    }
     const values = node.type === 'VideoGenerate'
         ? [
-            documentRef.querySelector?.(`#${node.id} [data-protocol-prompt="true"]`)?.value,
-            documentRef.getElementById(`${node.id}-param-prompt`)?.value,
             node.data?.protocolParams?.prompt,
             node.data?.prompt,
             documentRef.getElementById(`${node.id}-prompt`)?.value
@@ -193,7 +202,7 @@ export function getVideoInputDiagnosticMessage(diagnostic = {}) {
         const violation = details.violations?.[0] || {};
         return `输入 ${violation.portId || ''} 最多允许 ${violation.maxCount || 0} 条连接，当前有 ${violation.actualCount || 0} 条。请断开多余连接。`;
     }
-    if (diagnostic.code === 'missing-prompt') return '提示词内容缺失（连线或文本框均无内容）';
+    if (diagnostic.code === 'missing-prompt') return '当前视频模型需要提示词。请填写提示词或连接有内容的文本节点。';
     if (diagnostic.code === 'unloaded-reference-image') return '已连接参考图输入，但未读取到图片数据。请确认图片已加载完成。';
     return '当前视频输入无效。';
 }

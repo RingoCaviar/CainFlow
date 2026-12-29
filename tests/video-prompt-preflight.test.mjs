@@ -22,6 +22,12 @@ test('video preflight accepts the prompt field rendered from its selected protoc
     );
 });
 
+test('clearing the active video prompt does not reuse a saved prompt', () => {
+    const node = { id: 'movie', type: 'VideoGenerate', data: { prompt: 'old', protocolParams: { prompt: 'draft' } } };
+    assert.equal(getNodePromptValue(node, { getElementById: () => ({ value: '' }) }), '');
+    assert.equal(getNodePromptValue(node, { getElementById: () => null }), 'draft');
+});
+
 test('video preflight accepts a required protocol text parameter with a nonstandard ID', () => {
     const documentRef = {
         getElementById: () => null,

@@ -8,7 +8,8 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { withSite } from './helpers/web-site.mjs';
 import { runWorkflowShortcut } from './helpers/workflow-run-shortcut.mjs';
 import { makeVideo } from './helpers/web-test-video.mjs';
-import { flashModel, checkDurationRejection, checkRestoredVideoFailure, checkVideoHeartbeat } from './fixtures/model-api/openlux-video.mjs';
+import { flashModel, checkDurationRejection, checkRestoredVideoFailure, checkVideoHeartbeat,
+    klingImageFlash, checkKlingOriginalPrompt } from './fixtures/model-api/openlux-video.mjs';
 
 const key = 'test-web-video-secret';
 
@@ -101,6 +102,12 @@ async function startSite(t, app, template) {
     await setup(app, 'http://127.0.0.1:' + server.address().port, template);
     return { calls, mode, video };
 }
+
+test('Web Kling original frame reports a missing prompt before submission', async t => withSite('/preview/', async app => {
+    const { mode, calls } = await startSite(t, app, klingImageFlash);
+    await checkKlingOriginalPrompt(app, () => mode.body);
+    assert.equal(calls.filter(([method]) => method === 'POST').length, 1);
+}));
 
 test('Web reports rejected duration with an original image on the canvas', async t => withSite('/preview/', async app => {
     const { mode, calls } = await startSite(t, app, { protocolId: 'openlux-seedance', modelId: flashModel, photoPort: 'image_1' });

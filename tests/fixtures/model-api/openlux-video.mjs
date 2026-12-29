@@ -37,7 +37,7 @@ export const localOriginal = `(() => {
     };
 })()`;
 
-export async function checkDurationRejection(app, fixture, request) {
+async function importOriginalFrame(app) {
     await app.evaluate(`(async () => {
         const blob = await (await fetch('${originals[0]}')).blob();
         const file = new File([blob], 'private-frame.png', { type: 'image/png' });
@@ -45,6 +45,32 @@ export async function checkDurationRejection(app, fixture, request) {
         document.querySelector('#photo .image-first-empty-action').click();
     })()`);
     await app.waitFor("document.querySelector('#photo [data-file-import-name]')?.textContent === 'private-frame.png'");
+}
+
+export const klingImageFlash = { protocolId: 'openlux-kling-image', modelId: 'kling-video-v4-flash', photoPort: 'image_1' };
+
+export async function checkKlingOriginalPrompt(app, request) {
+    await importOriginalFrame(app);
+    await setVideoParameters(app, { duration: '20', resolution: '720p', prompt: '' });
+    await app.evaluate(runWorkflowShortcut);
+    await openNodeFailure(app, 'movie');
+    const [message, detail] = await app.evaluate(`['#error-modal-msg', '#error-modal-detail']
+        .map(selector => document.querySelector(selector).textContent)`);
+    assert.equal(request(), undefined);
+    assert.match(message, /请.*提示词/);
+    assert.match(detail, /文件导入/);
+    assert.doesNotMatch(message + detail, /未收到具体原因|private-frame|data:image|test-web-video-secret/);
+
+    await app.evaluate("document.querySelector('#modal-error .modal-close').click()");
+    await setVideoParameters(app, { prompt: '镜头缓慢推进' });
+    await app.evaluate(runWorkflowShortcut);
+    await verifyPlayback(app);
+    assert.deepEqual(request(), { model_name: klingImageFlash.modelId, prompt: '镜头缓慢推进',
+        duration: 20, resolution: '720p', image: originals[0].split(',')[1] });
+}
+
+export async function checkDurationRejection(app, fixture, request) {
+    await importOriginalFrame(app);
     await setVideoParameters(app, { duration: '5', resolution: '720p', ratio: '9:16' });
     await app.evaluate(runWorkflowShortcut);
     await verifyPlayback(app);

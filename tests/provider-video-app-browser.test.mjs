@@ -2,7 +2,8 @@ import { openNodeFailure } from './helpers/node-failure.mjs';
 import { klingReply, addVideoModel, chooseVideoModel, seedanceCase, videoCases, setVideoParameters, checkVideoPreview, expectedWithPhoto,
     connectVideoFixtures, attachVideoReference, verifyPlayback, localReferences, exerciseReferences } from './fixtures/model-api/openlux-video.mjs';
 import { openParameters } from './helpers/image-first-integrated-fixture.mjs';
-import { flashModel, localOriginal, checkDurationRejection, checkRestoredVideoFailure, checkVideoHeartbeat } from './fixtures/model-api/openlux-video.mjs';
+import { flashModel, localOriginal, checkDurationRejection, checkRestoredVideoFailure, checkVideoHeartbeat,
+    klingImageFlash, checkKlingOriginalPrompt } from './fixtures/model-api/openlux-video.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import test from 'node:test';
@@ -54,6 +55,21 @@ async function site(t, id, calls, fixture) {
     return { id, name: 'Site ' + id, type: 'openai', endpoint: 'http://127.0.0.1:' + server.address().port,
         apikey: 'fixture-' + id };
 }
+
+test('Local Kling original frame reports a missing prompt before submission', async t => {
+    const calls = [], fixture = {};
+    const { endpoint, apikey } = await site(t, 'a', calls, fixture);
+    const nodes = [{ type: 'VideoGenerate', id: 'movie', prompt: '', x: 150, y: 100 }];
+    const connections = [];
+    connectVideoFixtures(nodes, connections, klingImageFlash.photoPort);
+    await withAppBrowser({ nodes, models: [], providers: [], connections, autoCheckUpdatesOnLoad: false }, async app => {
+        await addVideoModel(app, { endpoint, apikey, ...klingImageFlash });
+        await chooseVideoModel(app);
+        fixture.video = await makeVideo(app);
+        await checkKlingOriginalPrompt(app, () => calls.find(c => c.body)?.body);
+    }, { initScript: localOriginal });
+    assert.equal(calls.filter(c => c.method === 'POST').length, 1);
+});
 
 test('Local reports rejected duration with an original image on the canvas', { timeout: 45000 }, async t => {
     const calls = [];

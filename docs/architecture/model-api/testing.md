@@ -21,6 +21,7 @@
 
 - [请求与错误](../../../tests/model-media-plan.test.mjs)覆盖型号、时长、声音、HDR、首尾帧、视频用途、动作素材、字段冲突和敏感内容。[任务恢复](../../../tests/model-media-tasks.test.mjs)检查同一型号切换协议后不会串到另一路径。
 - [端口](../../../tests/generation-input-projection.test.mjs)和[画布操作](../../../tests/canvas-mcp-actions.test.mjs)核对可用输入、提示词、比例及不可编辑项。[已保存画布](../../../tests/model-media-bridges.test.mjs)核对同源结果和下载权限。
+- [Local](../../../tests/provider-video-app-browser.test.mjs) 和 [Web](../../../tests/web-video-browser.test.mjs) 用 4.0 Flash 图生、原文件首帧、20 秒和 720p 复测。提示词留空或清空时应明确提示补填，不暴露文件名、不提交请求。填写后只创建一次任务并播放结果。[预检](../../../tests/video-prompt-preflight.test.mjs)另查清空输入框不会复用旧草稿。
 - [共享样本](../../../tests/fixtures/model-api/openlux-video.mjs)分别使用 4.5 Preview 文生、3.0 图生、4.0 Flash Omni 和 2.6 动作控制。Local 与 Web 从空配置手动选择协议，比较脱敏预览与本机模拟站点收到的 JSON，检查匿名下载、节点和下游播放以及重启或刷新后不重复创建。模拟结果不证明账号权限或真实线路可用。
 
 ## OpenLux Seedream 5.0 Pro 协议核对
