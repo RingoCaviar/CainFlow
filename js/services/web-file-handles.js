@@ -1,3 +1,5 @@
+import { writeFile } from './web-file-write.js';
+
 // Browser capabilities stay outside the document store, project ZIPs and backups.
 // Each transaction releases its connection so a site reset can remove all grants.
 async function access(mode, operation) {
@@ -50,12 +52,5 @@ export async function exportGeneration(filename, blob) {
         if (error.name !== 'NotFoundError') throw error;
     }
     const handle = await directory.getFileHandle(filename, { create: true });
-    const writer = await handle.createWritable();
-    try {
-        await writer.write(blob);
-        await writer.close();
-    } catch (error) {
-        await writer.abort().catch(() => {});
-        throw error;
-    }
+    await writeFile(handle, blob);
 }

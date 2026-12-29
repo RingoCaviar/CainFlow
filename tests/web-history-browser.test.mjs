@@ -150,12 +150,21 @@ test('Web history never substitutes a cached Blob for an original or publishes a
                 if (args[1].pending) return db.write(...args);
                 throw new Error('interrupted after write');
             } }));
+            await capture(archive({ getFileHandle: async (name, options) => {
+                if (!options) return folder.getFileHandle(name);
+                return { createWritable: async () => ({
+                    write() {},
+                    close() { throw new Error('close failed'); },
+                    abort() { attempts.push('aborted'); throw new Error('already closed'); }
+                }), getFile() { attempts.push('unexpected read'); } };
+            } }, db));
             return attempts;
         })()`);
         assert.match(results[0], /目录不可用/);
         assert.match(results[1], /QuotaExceededError/);
         assert.match(results[2], /校验失败/);
         assert.match(results[3], /interrupted after write/);
+        assert.deepEqual(results.slice(4), ['aborted', 'Error:close failed']);
         for (let n = 0; n < 2; n++) {
             await reopen(app);
             assert.equal(await evaluate('library.getHistoryCount()'), 2);

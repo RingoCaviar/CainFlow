@@ -1,3 +1,4 @@
+import { digest, writeVerifiedFile } from './web-file-write.js';
 import { collectWorkflowMediaOwnerLists } from '../features/media/workflow-media-ownership-commit.js';
 import { createWebUndo } from './web-undo.js';
 
@@ -9,8 +10,7 @@ const sameKeys = (a, b) => a.length === b.length && a.every((key, i) => b[i] ===
 const validKey = key => /^media:[a-f0-9]{64}$/.test(key);
 
 async function identity(blob) {
-    const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
-    return 'media:' + Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, '0')).join('');
+    return 'media:' + await digest(blob);
 }
 
 async function asBlob(value) {
@@ -128,15 +128,7 @@ export function createWebMedia({ siteId, inspect, transact, read }) {
             for (const { key, path } of next) {
                 if (!directory) continue;
                 const file = await directory.getFileHandle(path, { create: true });
-                const writer = await file.createWritable();
-                try {
-                    await writer.write(unique.get(key));
-                    await writer.close();
-                } catch (error) {
-                    await writer.abort().catch(() => {});
-                    throw error;
-                }
-                if (await identity(await file.getFile()) !== key) throw new Error('媒体副本校验失败');
+                await writeVerifiedFile(file, unique.get(key), key.slice(6), '媒体副本校验失败');
             }
             return write(async (_, store) => {
                 const intent = await lookup(store, operation);
@@ -253,10 +245,7 @@ export function createWebMedia({ siteId, inspect, transact, read }) {
         try {
             if (directory) {
                 const handle = await directory.getFileHandle(path, { create: true });
-                const writer = await handle.createWritable();
-                try { await writer.write(blob); await writer.close(); }
-                catch (error) { await writer.abort().catch(() => {}); throw error; }
-                if (await identity(await handle.getFile()) !== key) throw new Error('迁移副本校验失败');
+                await writeVerifiedFile(handle, blob, key.slice(6), '迁移副本校验失败');
             }
             published = await write(async (_, store) => {
                 const current = await lookup(store, key);

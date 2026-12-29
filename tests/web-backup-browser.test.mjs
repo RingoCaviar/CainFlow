@@ -114,6 +114,24 @@ test('Web backup validates before restore and recovers history originals, settin
             await folder.removeEntry('nested',{recursive:true});
             const first=await files.loadWorkflowFromFile('Beta');
             await files.deleteWorkflowFile('Beta',first.workflowId);
+            const { transferWebBackup } = await import('./js/services/web-backup.js');
+            const stream = FileSystemWritableFileStream.prototype;
+            const write = stream.write;
+            try {
+                stream.write = function(blob) { return write.call(this, new Uint8Array(blob.size)); };
+                await transferWebBackup({ file: await download, documents: db, historyDirectory: folder,
+                    confirm: async () => true });
+                throw new Error('Restored corrupt original');
+            } catch (error) {
+                if (!error.message.includes('恢复原件校验失败')) throw error;
+            } finally {
+                stream.write = write;
+            }
+            for await (const entry of folder.values()) {
+                if (entry.kind === 'file') throw new Error('Corrupt original survived rollback');
+                for await (const child of entry.values()) throw new Error('Unexpected ' + child.name);
+            }
+            if ((await files.fetchWorkflows()).includes('Beta')) throw new Error('Published failed restore');
             select('#web-backup-file',await download);
         })()`);
         await waitFor("!!document.querySelector('#app-action-dialog:not(.hidden) [data-dialog-style-1-action=confirm]')");

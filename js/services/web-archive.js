@@ -1,11 +1,7 @@
+import { digest } from './web-file-write.js';
 import { collectWorkflowMediaOwnerLists } from '../features/media/workflow-media-ownership-commit.js';
 import { readWorkflowJson, shareWorkflowJson } from '../features/workflow/workflow-json.js';
 import { readJsonEntry, jsonEntry } from '../features/settings/config-archive.js';
-
-export async function digest(blob) {
-    const bytes = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
-    return Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('');
-}
 
 export function createWebArchive({ documents, workflowServices, media, historyDirectory }) {
     async function collect(entries) {

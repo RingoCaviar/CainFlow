@@ -1,6 +1,6 @@
 import { checkCatalogue, checkGraph } from './web-workflows.js';
 import { validateRecord } from './web-documents.js';
-import { digest } from './web-archive.js';
+import { digest, writeVerifiedFile } from './web-file-write.js';
 import { cacheDirectory } from './web-media.js';
 import { clearSiteGrants, managedMediaReferences, withExclusiveSite } from './web-maintenance.js';
 import { webProviderConfiguration, clearWebModelGrants } from '../features/settings/provider-import.js';
@@ -198,17 +198,10 @@ async function restore({ documents, historyDirectory }, { records, originals }) 
             if (!file) {
                 const handle = await directory.getFileHandle(name, { create: true });
                 created.push({ directory, name });
-                const writer = await handle.createWritable();
-                try {
-                    await writer.write(blob);
-                    await writer.close();
-                } catch (error) {
-                    await writer.abort().catch(() => {});
-                    throw error;
-                }
-                file = await handle.getFile();
+                file = await writeVerifiedFile(handle, blob, hash, '恢复原件校验失败，已取消恢复');
+            } else {
+                check(await digest(file) === hash, '原件同名但内容不同，已取消恢复');
             }
-            check(await digest(file) === hash, '原件同名但内容不同，已取消恢复');
             const metadata = records.get('history:' + path)?.value;
             if (metadata) metadata.fileVersion = file.size + ':' + file.lastModified + ':' + hash;
         }

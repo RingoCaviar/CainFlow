@@ -1,3 +1,5 @@
+import { writeFile } from './web-file-write.js';
+
 // Storage identity belongs to the site, never to an asset version or URL path.
 const databaseVersion = 1;
 const appearanceKey = siteId => `cainflow:${siteId}:appearance`;
@@ -12,14 +14,7 @@ export async function openOriginalsDirectory(siteId, { readOnly = false } = {}) 
         const probe = '.probe-' + crypto.randomUUID();
         const file = await directory.getFileHandle(probe, { create: true });
         try {
-            const writer = await file.createWritable();
-            try {
-                await writer.write(probe);
-                await writer.close();
-            } catch (error) {
-                await writer.abort().catch(() => {});
-                throw error;
-            }
+            await writeFile(file, probe);
             return await (await file.getFile()).text() === probe ? directory : null;
         } finally {
             await directory.removeEntry(probe);

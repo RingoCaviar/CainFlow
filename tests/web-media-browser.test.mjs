@@ -227,8 +227,20 @@ test('Web maintenance migrates embedded assets, verifies repairs and keeps refer
             tx.objectStore('documents').put({ version:1, key: asset, size: picture.size, blob: picture,
                 path:'', mime_type: picture.type }, asset);
             await new Promise(resolve => tx.oncomplete = resolve);
+            const stream = FileSystemWritableFileStream.prototype;
+            const write = stream.write;
+            try {
+                stream.write = function(blob) { return write.call(this, new Uint8Array(blob.size)); };
+                await media.restoreCacheFile(asset);
+                throw new Error('Published corrupt migration');
+            } catch (error) {
+                if (error.message !== '迁移副本校验失败') throw error;
+            } finally {
+                stream.write = write;
+            }
             navigator.storage.estimate = async () => ({ usage:95, quota:100 });
         })()`);
+        assert.equal(await evaluate('media.getImageAssetBlob(asset).then(blob => blob?.size === picture.size)'), true);
         await click('#btn-toggle-cache');
         await waitFor('document.querySelector("#cache-sidebar").innerText.includes("空间不足")');
         await click('#btn-clear-temporary-cache');

@@ -1,3 +1,4 @@
+import { digest, writeVerifiedFile } from './web-file-write.js';
 import { createHistoryImageList, blobToDataUrl, dataUrlToBlob, createThumbnail, createVideoThumbnail } from './storage-disk.js';
 import { exportGeneration } from './web-file-handles.js';
 
@@ -10,11 +11,6 @@ const mimeTypes = new Map([...extensions].map(([mime, extension]) => [extension,
 mimeTypes.set('jpeg', 'image/jpeg');
 const current = () => true;
 const stale = () => new Error('保存目录中的文件已变化，请刷新历史后重试');
-
-async function digest(blob) {
-    const bytes = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
-    return Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('');
-}
 
 async function fileId(path) {
     // The shared history UI and canvas projection use safe integer IDs.
@@ -71,16 +67,7 @@ export function createWebHistory(directory, documents, { writable = true } = {})
             if (error.name !== 'NotFoundError') throw error;
         }
         const handle = await directory.getFileHandle(path, { create: true });
-        const writer = await handle.createWritable();
-        try {
-            await writer.write(blob);
-            await writer.close();
-        } catch (error) {
-            await writer.abort().catch(() => {});
-            throw error;
-        }
-        const file = await handle.getFile();
-        if (file.size !== blob.size || await digest(file) !== checksum) throw new Error('保存目录原件校验失败');
+        const file = await writeVerifiedFile(handle, blob, checksum, '保存目录原件校验失败');
         const ref = { path, handle, directory, mimeType: mime, id };
         if (!await finishIntent(ref, file, metadata)) {
             const latest = await describe(ref);
