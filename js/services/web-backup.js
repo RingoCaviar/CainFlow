@@ -111,7 +111,7 @@ function missingMedia(records, available, unreadable = []) {
 
 // Slice binary payloads separately so a large history never requires a single
 // array buffer containing all videos or an oversized base64 JSON string.
-async function pack({ documents, media, historyDirectory, confirm }) {
+async function pack({ documents, media, historyDirectory, confirm: confirmExport }) {
     const rows = await snapshot(documents);
     const records = new Map(), files = [], blobs = [];
     const available = new Set(), unreadable = [];
@@ -141,7 +141,7 @@ async function pack({ documents, media, historyDirectory, confirm }) {
     }
     check(records.has('session'), '当前站点会话尚未保存，已停止备份');
     const missing = missingMedia(records, available, unreadable);
-    if (missing && !await confirm({
+    if (missing && !await confirmExport({
         title: '部分素材缺失', details: missing.details,
         message: '检测到 ' + missing.count + ' 个素材缺失，导出的备份将不包含这些素材。是否继续导出？'
     })) return false;
