@@ -251,8 +251,10 @@ test('a floating image draft identifies its card before generation, even beside 
         await checkOwner('editor-second', 'second local draft');
         await app.send('Emulation.setDeviceMetricsOverride', { width: 970, height: 523, deviceScaleFactor: 1, mobile: false });
         await checkOwner('editor-first', edited);
+        // The compact side editor now follows the card down the canvas.
+        const blankY = await app.evaluate("document.getElementById('image-parameter-panel').getBoundingClientRect().top - 24");
         for (const type of ['mousePressed', 'mouseReleased']) {
-            await app.send('Input.dispatchMouseEvent', { type, x: 48, y: 384, button: 'left', clickCount: 1 });
+            await app.send('Input.dispatchMouseEvent', { type, x: 48, y: blankY, button: 'left', clickCount: 1 });
         }
         await app.waitFor("document.getElementById('image-parameter-panel').hidden");
         assert.equal(await app.evaluate("document.querySelectorAll('.node.is-editing-image').length"), 0);
@@ -948,8 +950,9 @@ test('corner placement keeps neighboring output ports reachable when the selecte
 test('ordinary parameters use free space around the selected card without moving the canvas', { timeout: 40000 }, async () => {
     for (const [side, width, height, x, y, zoom] of [
         ['below', 1120, 720, 60, 95, 1], ['right', 1120, 720, 60, 398, 1],
-        ['left', 1120, 720, 940, 505, 0.8], ['above', 390, 720, 62, 398, 1],
-        ['below', 740, 520, 40, 40, 1], ['right', 740, 520, 40, 120, 1], ['above', 390, 620, 52, 330, 1]
+        ['left', 1120, 720, 940, 505, 0.8], ['bottom', 390, 720, 62, 398, 1],
+        ['below', 740, 520, 40, 40, 1], ['right', 740, 520, 40, 120, 1], ['bottom', 390, 620, 52, 330, 1],
+        ['below', 1120, 720, 60, 314, 1]
     ]) {
         const nodes = [{ id: 'anchor', type: 'ImageResize', x, y, width: 280, height: 260, userResized: true }];
         await withAppBrowser({ autoCheckUpdatesOnLoad: false, toolbarPinned: true, canvas: { x: 0, y: 0, zoom }, nodes, connections: [] }, async app => {
@@ -971,9 +974,13 @@ test('ordinary parameters use free space around the selected card without moving
             })()`);
             const card = await box();
             assert.deepEqual(card, initial, 'opening an editor keeps the card at the same screen coordinates');
-            const gap = { below: panel.top - footprint.bottom, above: footprint.top - panel.bottom,
+            const gap = { below: panel.top - footprint.bottom,
                 left: footprint.left - panel.right, right: panel.left - footprint.right };
-            assert.ok(gap[side] >= 11, `${side} at ${width}px / ${zoom}: ${JSON.stringify({ gap, card, panel })}`);
+            if (side === 'bottom') {
+                assert.ok(panel.bottom > card.top + card.height / 2, JSON.stringify({ card, panel }));
+            } else {
+                assert.ok(gap[side] >= 11, `${side} at ${width}px / ${zoom}: ${JSON.stringify({ gap, card, panel })}`);
+            }
             assert.ok(panel.left >= 11 && panel.right <= width - 11 && panel.top >= 11 && panel.bottom <= height - 11);
             assert.ok(canConnect, 'the connection action stays reachable');
         });

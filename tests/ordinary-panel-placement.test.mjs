@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createOrdinaryPanelPlacement } from '../js/features/ui/ordinary-panel-placement.js';
+import { createOrdinaryPanelPlacement, solvePlacement } from '../js/features/ui/ordinary-panel-placement.js';
 
 function frameAt(x, y) {
     const rect = { left: x, top: y, right: x + 300, bottom: y + 140, width: 300, height: 140 };
@@ -20,23 +20,24 @@ test('preflight chooses a side only if the forthcoming controls no longer fit be
     assert.equal(halfZoom.side, 'below');
     assert.equal(halfZoom.top, frame.rect.bottom + 12, 'no empty row before generation');
     assert.equal(place(50, 0).side, 'below', 'a visible status row is not counted twice');
-    assert.equal(place(50, 41).side, 'left');
+    assert.equal(place(50, 41).side, 'below', 'scroll long content even with a status row');
+    assert.equal(place(103, 41).side, 'left');
 });
 
-test('starting an image run keeps the editor below the result if the prompt can absorb the extra controls', () => {
+test('starting an image run keeps a scrollable editor below until the controls no longer fit', () => {
     const editor = createOrdinaryPanelPlacement();
     const card = {};
     const before = frameAt(510, 180);
     const opened = editor.position(card, before, 0, content);
     editor.holdForRun(card);
     const live = { ...before, footprint: { ...before.footprint, bottom: before.rect.bottom + 50 } };
-    const typing = () => ({ ...content(), height: 236, promptShrink: 64 });
+    const typing = () => ({ ...content(), height: 236 });
     const running = editor.position(card, live, 0, typing);
     assert.equal(running.left, opened.left);
     assert.equal(running.top, opened.top + 50);
     assert.ok(running.top + running.maxHeight <= live.bounds.bottom);
-    assert.ok(running.maxHeight >= 236 - 64);
-    const full = editor.position(card, live, 0, () => ({ ...typing(), promptShrink: 0 }));
+    assert.equal(running.maxHeight, 208);
+    const full = editor.position(card, live, 0, () => ({ ...typing(), minHeight: 209 }));
     assert.ok(full.left + full.width <= live.rect.left, 'the panel must still move if the editor cannot shrink');
 });
 
@@ -47,7 +48,7 @@ test('editing retains the placement until disclosure, geometry change or editor 
     layout.interactionChanged(true);
     assert.deepEqual(layout.position(node, frame, 0, () => assert.fail('edit remeasured content')), initial);
     layout.disclosureChanged();
-    const tall = () => ({ ...content(), height: 390 });
+    const tall = () => ({ ...content(), height: 390, minHeight: 190, fallbackHeight: 230 });
     assert.notDeepEqual(layout.position(node, frame, 0, tall), initial);
     layout.interactionChanged(true);
     const moved = frameAt(270, 255);
@@ -60,11 +61,11 @@ test('editing retains the placement until disclosure, geometry change or editor 
 test('a side editor holds through preview resizing and toolbar feedback, then follows deliberate canvas changes', () => {
     const layout = createOrdinaryPanelPlacement();
     const node = {};
-    const frame = { ...frameAt(510, 270), zoom: 1 };
+    const frame = { ...frameAt(510, 350), zoom: 1 };
     const opened = layout.position(node, frame, 0, content);
     assert.equal(opened.side, 'left');
-    const grown = { ...frame, rect: { ...frame.rect, height: 240, bottom: 510 },
-        footprint: { ...frame.footprint, bottom: 560 }, bounds: { ...frame.bounds, top: 60 } };
+    const grown = { ...frame, rect: { ...frame.rect, height: 240, bottom: 590 },
+        footprint: { ...frame.footprint, bottom: 640 }, bounds: { ...frame.bounds, top: 60 } };
     for (const next of [frameAt(270, 145), { ...grown, zoom: 0.7 }, { ...grown, resizing: true }]) {
         layout.position(node, frame, 0, content);
         layout.holdForRun(node);
@@ -81,27 +82,47 @@ test('a side editor holds through preview resizing and toolbar feedback, then fo
 
 const viewport = (x = 0, y = 0, zoom = 1) => ({ x, y, zoom });
 
-test('opening favors a small scroll below, but never sacrifices the minimum editor height', () => {
+test('opening uses all available scrolling below down to the minimum editor height', () => {
     const open = (y, minHeight = 100) => createOrdinaryPanelPlacement().position({}, frameAt(510, y), 0,
         () => ({ ...content(), minHeight }));
     const below = open(262);
     assert.equal(below.top, 414);
     assert.equal(below.maxHeight, 176);
     assert.equal(open(262, 180).side, 'left');
-    assert.equal(open(263).side, 'left');
+    assert.equal(open(338).side, 'below');
+    assert.equal(open(339).side, 'left');
 });
 
-test('side and upper editors return below on release only after there is room to spare', () => {
-    for (const [x, side] of [[510, 'left'], [300, 'above']]) {
+test('a narrow viewport pins ordinary and expanded editors to the bottom even with ample space above', () => {
+    const frame = frameAt(300, 420);
+    for (const fixedSize of [false, true]) {
+        const box = solvePlacement({ ...frame, ...content(), fixedSize, fallbackHeight: fixedSize ? 200 : 160 });
+        assert.equal(box.side, 'corner');
+        assert.equal(box.top + box.maxHeight, frame.bounds.bottom);
+        assert.ok(box.top + box.maxHeight > frame.rect.top);
+    }
+});
+
+test('side editors return below on release with 12 pixels beyond the minimum', () => {
+    for (const [x, side] of [[510, 'left'], [50, 'right']]) {
         const layout = createOrdinaryPanelPlacement(), node = {};
         const place = (y, moving = false) => layout.position(node, frameAt(x, y), 0, content, viewport(0, y), moving);
-        assert.equal(place(320).side, side);
-        assert.equal(place(227).side, side, '11 spare pixels stay inside the dead band');
-        assert.equal(place(226, true).side, side);
-        assert.equal(place(226).side, 'below');
-        assert.equal(place(227).side, 'below');
-        assert.equal(place(262).side, 'below');
+        assert.equal(place(350).side, side);
+        assert.equal(place(327).side, side, '11 spare pixels stay inside the dead band');
+        assert.equal(place(326, true).side, side);
+        assert.equal(place(326).side, 'below');
+        assert.equal(place(327).side, 'below');
+        assert.equal(place(338).side, 'below');
     }
+});
+
+test('a narrow side editor remains beside a low card instead of jumping to the top edge', () => {
+    const frame = frameAt(265, 410);
+    const box = solvePlacement({ ...frame, ...content() });
+    assert.equal(box.side, 'right');
+    assert.ok(box.width < frame.preferredWidth);
+    assert.equal(box.top + content().height, frame.bounds.bottom);
+    assert.ok(box.top + content().height > frame.rect.top);
 });
 
 test('only an editor over the navigation needs to leave room for it', () => {
@@ -125,11 +146,13 @@ test('only an editor over the navigation needs to leave room for it', () => {
     const crossing = layout.panTo(node, viewport(510));
     assert.equal(crossing.side, 'below');
     assert.equal(crossing.top + crossing.maxHeight, 530);
-    assert.equal(place(510).side, 'left');
+    const settled = place(510);
+    assert.equal(settled.side, 'below');
+    assert.equal(settled.maxHeight, 140);
 });
 
 test('a move from below to the right of the card rechecks the narrower alert above navigation', () => {
-    const frame = frameAt(80, 238);
+    const frame = frameAt(80, 290);
     frame.bounds.bottomObstacles = [
         { left: 400, right: 880, top: 530 },
         { left: 650, right: 880, top: 405 }
@@ -166,13 +189,13 @@ test('one pixel of overflow scrolls in place, large overflow changes sides only 
     assert.equal(settled.left, opened.left);
     assert.equal(settled.maxHeight, 199);
     assert.deepEqual(place(1), settled, 'a resize observer must not undo the decision');
-    const edge = place(100, true);
+    const edge = place(101, true);
     assert.equal(edge.left, opened.left);
     assert.ok(edge.top + edge.maxHeight <= 590);
-    const switched = place(100);
+    const switched = place(101);
     assert.equal(switched.left, 138);
     assert.equal(place(0, true).left, switched.left);
-    assert.equal(place(0).left, switched.left, 'restoring just enough space does not flip back');
+    assert.equal(place(0).left, opened.left, 'restoring the full height returns below');
     layout.editorChanged();
     assert.deepEqual(place(0), opened);
 });
@@ -180,7 +203,7 @@ test('one pixel of overflow scrolls in place, large overflow changes sides only 
 test('a tie between left and right does not cause a flip, including on the first frame', () => {
     const layout = createOrdinaryPanelPlacement(), node = {};
     function place(dx, moving) {
-        const frame = frameAt(300 + dx, 290);
+        const frame = frameAt(300 + dx, 350);
         frame.bounds = { ...frame.bounds, left: 0, right: 900, width: 900 };
         frame.preferredWidth = 280;
         return layout.position(node, frame, 0, content, viewport(dx), moving);
@@ -192,7 +215,7 @@ test('a tie between left and right does not cause a flip, including on the first
 });
 
 test('starting a gesture preserves a compact side editor and a height-limited lower editor', () => {
-    for (const [x, y, height] of [[265, 220, 400], [300, 161, 350]]) {
+    for (const [x, y, height] of [[265, 350, 400], [300, 161, 350]]) {
         const layout = createOrdinaryPanelPlacement(), node = {};
         const place = (dx, moving) => layout.position(node, frameAt(x + dx, y), 0,
             () => ({ ...content(), height }), viewport(dx), moving);

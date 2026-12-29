@@ -1,8 +1,6 @@
 const clamp = (value, minimum, maximum) => Math.max(minimum, Math.min(maximum, value));
 const gap = 12;
-const heightTolerance = 48;
 const widthTolerance = 32;
-const openingTolerance = 24;
 const returnClearance = 12;
 
 function placementOrigin({ rect, preferredWidth, zoom = 1 }) {
@@ -44,27 +42,6 @@ function avoidNeighborPorts(left, minLeft, maxLeft, blocked) {
     if (canMoveLeft && (!canMoveRight || left - leftward <= rightward - left)) return leftward;
     return canMoveRight ? rightward : null;
 }
-function chooseFallbackPosition(columns, rows, width, height, ports) {
-    let best;
-    let fewest = Infinity;
-    for (const top of rows) {
-        const blocked = blockedLeftRanges(top, width, height, ports);
-        for (const left of columns) {
-            const covered = blocked.reduce((count, [start, end]) => count + Number(left > start && left < end), 0);
-            if (!covered) return { left, top };
-            if (covered < fewest) { best = { left, top }; fewest = covered; }
-        }
-        // Prefer a clear corner on the next row to a clear position between corners.
-        if (fewest > 0) {
-            const shifted = avoidNeighborPorts(columns[0], Math.min(...columns), Math.max(...columns), blocked);
-            if (shifted !== null) {
-                best = { left: shifted, top };
-                fewest = 0;
-            }
-        }
-    }
-    return best;
-}
 function availableBottom(bounds, left, width) {
     let bottom = bounds.bottom;
     for (const area of bounds.bottomObstacles ?? []) {
@@ -92,22 +69,17 @@ export function solvePlacement(measurement, previous) {
 }
 
 function placeInBounds(measurement, previous) {
-    const { rect, footprint, bounds, preferredWidth, height, minHeight, promptShrink = 0, fallbackHeight, ports, fixedSize } = measurement;
-    const above = Math.min(bounds.bottom, footprint.top - gap);
+    const { rect, footprint, bounds, preferredWidth, height, minHeight, fallbackHeight, ports, fixedSize } = measurement;
     const rightEdge = Math.max(bounds.left, footprint.right + gap);
     const leftEdge = Math.min(bounds.right, footprint.left - gap);
     const rightRoom = rightEdge <= bounds.maxPanelLeft ? bounds.right - rightEdge : 0;
     const leftRoom = leftEdge - bounds.left;
     const sideRoom = Math.max(rightRoom, leftRoom);
     const below = Math.max(bounds.top, footprint.bottom + gap);
-    const belowRoom = bounds.bottom - below, aboveRoom = above - bounds.top;
-    const verticalRoom = Math.max(aboveRoom, belowRoom);
-    // If neither orientation fits in full, keep the larger proportion of the editor.
+    const belowRoom = bounds.bottom - below;
     const minSideWidth = Math.min(280, bounds.width);
-    const compactSideFitsBetter = !fixedSize && sideRoom >= minSideWidth
-        && (verticalRoom < minHeight || sideRoom / preferredWidth > verticalRoom / height);
     let width = preferredWidth, top, maxHeight;
-    let side = 'below', alignTop = false;
+    let side = 'below', compactSide = false;
     const centered = clamp(rect.left + rect.width / 2 - width / 2, bounds.left, bounds.right - width);
     let left = centered;
     function clearSideAt(y, preferRight) {
@@ -118,71 +90,45 @@ function placeInBounds(measurement, previous) {
         if (leftRoom >= width && clear(leftEdge - width)) return 'left';
         return rightClear ? 'right' : null;
     }
-    // Favor opening below with a little scrolling. Return from another side
-    // only with room to spare, and tolerate more scrolling once already below.
-    // If both vertical positions scroll, compare against the better of them.
-    const useSide = sideRoom >= preferredWidth || compactSideFitsBetter;
-    const targetHeight = useSide ? height - promptShrink : Math.min(height - promptShrink, verticalRoom);
-    const keepHeight = Math.max(minHeight, targetHeight - heightTolerance);
+    // Scroll the body before moving sideways. A small dead band prevents
+    // repeated switches when panning along the minimum usable height.
     const sideWidth = previous?.side === 'left' ? leftRoom : rightRoom;
     const keepSide = (previous?.side === 'left' || previous?.side === 'right')
-        && sideWidth >= (previous.alignTop ? minSideWidth : Math.max(minSideWidth, preferredWidth - widthTolerance));
-    const keepAbove = previous?.side === 'above' && aboveRoom >= keepHeight;
-    const openHeight = fixedSize ? height : Math.max(minHeight, targetHeight - openingTolerance);
-    const returnHeight = Math.max(minHeight, height - promptShrink) + returnClearance;
-    const belowThreshold = keepSide || keepAbove ? returnHeight : previous?.side === 'below' ? keepHeight : openHeight;
+        && sideWidth >= (previous.compactSide ? minSideWidth : Math.max(minSideWidth, preferredWidth - widthTolerance));
+    const belowThreshold = fixedSize ? height : minHeight + (keepSide ? returnClearance : 0);
     if (belowRoom >= belowThreshold) {
         top = below;
         maxHeight = belowRoom;
-    } else if (keepAbove) {
-        side = 'above';
-        top = above - Math.min(height, aboveRoom);
-        maxHeight = above - top;
-    } else if (keepSide || useSide) {
+    } else if (sideRoom >= (fixedSize ? preferredWidth : minSideWidth)) {
         width = Math.min(width, keepSide ? sideWidth : sideRoom);
         // Check both adjacent edges before shifting past a column of neighboring cards.
         const onRight = keepSide ? previous.side === 'right' : rightRoom >= leftRoom;
-        // A narrower editor may wrap to more lines. Give it the full vertical space.
-        alignTop = width < preferredWidth && (!keepSide || previous.alignTop);
-        top = alignTop ? bounds.top : clamp(rect.top, bounds.top, bounds.bottom - height);
+        // Keep even a narrowed editor next to the card, away from the top of the viewport.
+        compactSide = width < preferredWidth && (!keepSide || previous.compactSide);
+        top = clamp(rect.top, bounds.top, bounds.bottom - height);
         maxHeight = bounds.bottom - top;
         const clearSide = clearSideAt(top, onRight);
         if (keepSide && clearSide !== previous.side) return placeInBounds(measurement);
-        if (!clearSide && aboveRoom >= height) {
-            side = 'above';
-            alignTop = false;
-            top = above - height;
-            maxHeight = height;
-        } else {
-            side = clearSide ?? (onRight ? 'right' : 'left');
-            left = side === 'right' ? rightEdge : leftEdge - width;
-        }
-    } else if (verticalRoom >= minHeight) {
-        if (aboveRoom > belowRoom) {
-            side = 'above';
-            top = above - Math.min(height, aboveRoom);
-            maxHeight = above - top;
-        } else {
-            top = below;
-            maxHeight = belowRoom;
-        }
+        side = clearSide ?? (onRight ? 'right' : 'left');
+        left = side === 'right' ? rightEdge : leftEdge - width;
     } else {
-        // The card fills every usable opening. Keep the footer and some editable content
-        // visible at the corner with the least overlap, leaving the canvas transform alone.
+        // Overlap the lower part of the card if necessary, never flip above it.
         maxHeight = fallbackHeight;
+        top = bounds.bottom - maxHeight;
         const right = Math.min(bounds.right - width, bounds.maxPanelLeft);
-        const bottom = bounds.bottom - maxHeight;
         const keepCorner = previous?.side === 'corner';
         const preferRight = keepCorner ? previous.left > (bounds.left + right) / 2 : rightRoom >= leftRoom;
-        const preferBottom = keepCorner ? previous.top > (bounds.top + bottom) / 2 : belowRoom >= aboveRoom;
-        const columns = preferRight ? [right, bounds.left] : [bounds.left, right];
-        const rows = preferBottom ? [bottom, bounds.top] : [bounds.top, bottom];
-        ({ left, top } = chooseFallbackPosition(columns, rows, width, maxHeight, ports));
+        const blocked = blockedLeftRanges(top, width, maxHeight, ports);
+        const covered = x => blocked.filter(([start, end]) => x > start && x < end).length;
+        const preferred = preferRight ? right : bounds.left;
+        const other = preferRight ? bounds.left : right;
+        left = avoidNeighborPorts(preferred, bounds.left, right, blocked)
+            ?? (covered(other) < covered(preferred) ? other : preferred);
         side = 'corner';
     }
     left = Math.min(left, bounds.maxPanelLeft);
     let shift = 0;
-    if (side === 'above' || side === 'below') {
+    if (side === 'below') {
         const blocked = blockedLeftRanges(top, width, Math.min(height, maxHeight), ports);
         const start = left;
         // Keep the editor centered when clearing a row of ports would take it away from the card.
@@ -193,7 +139,7 @@ function placeInBounds(measurement, previous) {
         if (nearby !== null) {
             left = nearby;
             shift = left - start;
-        } else if (side === 'below' && sideRoom >= width) {
+        } else if (sideRoom >= width) {
             // Leave the row below reachable if the full editor fits beside the selected card.
             const sideTop = clamp(rect.top, bounds.top, bounds.bottom - height);
             const clearSide = clearSideAt(sideTop, keepSide ? previous.side === 'right' : rightRoom >= leftRoom);
@@ -209,7 +155,7 @@ function placeInBounds(measurement, previous) {
         || rect.bottom < bounds.top || rect.top > bounds.bottom
         || left > rightEdge + gap || left + width < leftEdge - gap;
     const heightLimit = maxHeight < height ? maxHeight : Infinity;
-    return { width, maxHeight, left, top, detached, side, shift, alignTop, heightLimit, startLeft: left };
+    return { width, maxHeight, left, top, detached, side, shift, compactSide, heightLimit, startLeft: left };
 }
 
 // Project only the selected card. Neighbor searches and side selection wait
@@ -222,10 +168,9 @@ function followCard({ rect, footprint, bounds, height }, box, start, canvas) {
     const width = Math.min(box.width, bounds.width);
     const right = Math.min(bounds.maxPanelLeft, bounds.right - width);
     let left = clamp(x(rect.left + rect.width / 2) - width / 2, bounds.left, right) + box.shift;
-    let top = box.alignTop ? bounds.top : y(rect.top);
+    let top = y(rect.top);
     switch (box.side) {
         case 'below': top = y(footprint.bottom) + gap; break;
-        case 'above': top = y(footprint.top) - gap - Math.min(height, box.heightLimit); break;
         case 'left': left = x(footprint.left) - gap - width; break;
         case 'right': left = x(footprint.right) + gap; break;
         case 'corner': left = box.left; top = box.top; break;
@@ -259,7 +204,7 @@ function followCard({ rect, footprint, bounds, height }, box, start, canvas) {
     bottom = Math.min(bottom, availableBottom(bounds, left, width));
     const visibleHeight = Math.min(height, bottom - bounds.top, box.heightLimit);
     top = clamp(top, bounds.top, bottom - visibleHeight);
-    const maxHeight = box.side === 'above' || box.side === 'corner' ? visibleHeight : Math.min(box.heightLimit, bottom - top);
+    const maxHeight = box.side === 'corner' ? visibleHeight : Math.min(box.heightLimit, bottom - top);
     return { ...box, width, left, top, maxHeight };
 }
 

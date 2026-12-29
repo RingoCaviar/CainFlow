@@ -59,7 +59,22 @@ test('resize and color cards preserve their original image surfaces and complete
             assert.ok(surfaceGeometry.height > 240, 'user-sized image area remains substantial: ' + id + ' ' + JSON.stringify(surfaceGeometry));
             const editor = await app.evaluate("(()=>{const panel=document.getElementById('image-parameter-panel'),r=panel.getBoundingClientRect(),s=panel.querySelector('.image-parameter-scroll');return {top:r.top,bottom:r.bottom,viewport:innerHeight,content:s.scrollHeight,available:s.clientHeight}})()");
             assert.ok(editor.top >= 12 && editor.bottom <= editor.viewport - 12, 'editor stays inside the viewport: ' + JSON.stringify(editor));
-            assert.ok(editor.content <= editor.available + 1, 'ordinary processing parameters fit without unnecessary scrolling: ' + JSON.stringify(editor));
+            assert.ok(Math.abs(editor.top - surfaceGeometry.bottom - 12) <= 1, JSON.stringify({ id, editor, surfaceGeometry }));
+            if (id === 'color-card') {
+                assert.ok(editor.content > editor.available, 'long color controls scroll below the preview');
+                const scrolled = await app.evaluate(`(() => {
+                    const panel = document.getElementById('image-parameter-panel');
+                    const scroll = panel.querySelector('.image-parameter-scroll');
+                    scroll.scrollTop = scroll.scrollHeight;
+                    const last = document.getElementById('color-card-saturation').getBoundingClientRect();
+                    const footer = panel.querySelector('.image-parameter-footer').getBoundingClientRect();
+                    return scroll.scrollTop > 0 && last.top >= scroll.getBoundingClientRect().top
+                        && last.bottom <= footer.top && footer.bottom <= innerHeight;
+                })()`);
+                assert.ok(scrolled, 'scrolling reaches the last slider above the fixed footer');
+            } else {
+                assert.ok(editor.content <= editor.available + 1, 'short resize controls fit without scrolling');
+            }
         }
         await open(app, 'resize-card');
         await field(app, 'resize-card-target-width', '300');

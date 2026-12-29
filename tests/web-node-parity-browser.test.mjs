@@ -9,6 +9,35 @@ import { webExecution } from '../js/app/web-execution.js';
 
 const types = ['VisualStyle', 'CameraControl', 'ImageCompare', 'ImageResize', 'ImageMerge', 'ColorReset', 'ProductRetouch', 'CustomParams'];
 
+test('Web pins a crowded editor to the bottom and scrolls below the card when space returns', async () => {
+    await withSite('/preview/', async ({ send, click, waitFor, evaluate }) => {
+        const resize = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+        await resize(390, 720);
+        await click('#canvas-add-first-node');
+        await click('.node-picker-result[data-type=ImageResize]');
+        await waitFor('document.querySelector(".image-resize-preview")');
+        await click('.image-resize-preview');
+        await waitFor('document.querySelector("#image-parameter-panel:not([hidden])")');
+        const boxes = () => evaluate(`(async () => {
+            const panel = document.getElementById('image-parameter-panel');
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            await Promise.all(panel.getAnimations().map(a => a.finished.catch(() => {})));
+            const card = document.querySelector('.image-resize-preview').closest('.node');
+            const scroll = panel.querySelector('.image-parameter-scroll');
+            return { panel: panel.getBoundingClientRect().toJSON(), card: card.getBoundingClientRect().toJSON(),
+                nav: document.getElementById('canvas-navigation').getBoundingClientRect().top,
+                overflow: scroll.scrollHeight - scroll.clientHeight };
+        })()`);
+        const narrow = await boxes();
+        assert.ok(narrow.panel.bottom > narrow.card.top && Math.abs(narrow.panel.bottom - narrow.nav + 8) <= 1,
+            JSON.stringify(narrow));
+        // Allow 122px for the editor, enough for the footer and a scrollable field.
+        await resize(1120, Math.ceil(narrow.card.bottom) + 12 + 122 + 12);
+        const wide = await boxes();
+        assert.ok(Math.abs(wide.panel.top - wide.card.bottom - 12) <= 1 && wide.overflow > 0, JSON.stringify(wide));
+    });
+});
+
 test('Web checks the selected execution scope and keeps Ark and unknown nodes out', () => {
     const nodes = new Map([...types, 'ArkInference', 'unknown'].map(type => [type, { type }]));
     const validate = executionOrder => webExecution.validate({ state: { nodes }, plan: { executionOrder } });

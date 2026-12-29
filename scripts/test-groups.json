@@ -373,7 +373,7 @@
     },
     "tests/web-node-parity-browser.test.mjs": {
       "tier": "browser", "groups": ["workflow", "media"],
-      "sources": ["js/app/web-execution.js", "js/features/visual-style/visual-style-analysis.js", "js/features/execution/execution-core.js", "js/nodes/registry.js", "js/nodes/node-asset-previews.js", "js/nodes/product-retouch-view.js", "js/features/ui/image-first-canvas.js", "tests/helpers/web-image-workflow.mjs"]
+      "sources": ["js/app/web-execution.js", "js/features/visual-style/visual-style-analysis.js", "js/features/execution/execution-core.js", "js/nodes/registry.js", "js/nodes/node-asset-previews.js", "js/nodes/product-retouch-view.js", "js/features/ui/image-first-canvas.js", "js/features/ui/node-parameter-layout.js", "js/features/ui/ordinary-panel-placement.js", "tests/helpers/web-image-workflow.mjs"]
     },
     "tests/web-backup-browser.test.mjs": {
       "tier": "browser", "groups": ["settings", "workflow", "media"],

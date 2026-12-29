@@ -220,16 +220,6 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
         dragHandle.hidden = heightHandle.hidden = cornerHandle.hidden = !expanded;
         if (header.parentNode !== panel) panel.prepend(header);
     }
-    // A running image adds controls under the preview. Keep the editor on
-    // the same side if its auto-sized prompt can give up a few lines.
-    function measurePromptShrink() {
-        if (editor.current.type !== 'ImageGenerate') return 0;
-        const prompt = editor.current?.parameterRoot?.querySelector('.image-generate-prompt');
-        if (!prompt?.offsetHeight || prompt.style.height) return 0;
-        const minimum = parseFloat(windowRef.getComputedStyle(prompt).minHeight);
-        return Number.isFinite(minimum) && minimum > 0 ? Math.max(0, prompt.offsetHeight - Math.ceil(minimum)) : 0;
-    }
-
     function sizePrompt() {
         if (windowRef.CSS?.supports('field-sizing', 'content')) return;
         const prompt = editor.current?.parameterRoot?.querySelector('.image-generate-prompt');
@@ -478,7 +468,7 @@ export function createNodeParameterLayout({ state, documentRef, windowRef, stora
             const minHeight = Math.min(height, fixedHeight + 64);
             const fallbackHeight = panel.dataset.importMode === 'url' ? height : Math.min(height, fixedHeight + 140);
             const nextRun = !moving && measureNextRun(batch, rect, footprint, zoom);
-            return { height, promptShrink: measurePromptShrink(), minHeight, fallbackHeight, nextRun, ports: moving ? [] : readNeighborObstacles() };
+            return { height, minHeight, fallbackHeight, nextRun, ports: moving ? [] : readNeighborObstacles() };
         }, state.canvas, moving);
         // Native scrolling can clamp when the transform changes.
         if (moving && (canvasContainer?.scrollLeft || canvasContainer?.scrollTop)) ordinary.measurementsChanged();

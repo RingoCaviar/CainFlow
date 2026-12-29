@@ -434,7 +434,8 @@ test('parameter overlay follows a held canvas pan and clamps before release with
         await app.evaluate("Promise.all(document.getElementById('image-parameter-panel').getAnimations().map(a=>a.finished.catch(()=>{})))");
         assert.deepEqual(await app.evaluate('moves'), [150]);
         const released = await snapshot();
-        assert.ok(released.bottom <= released.nodeTop - 11, 'only release moves the editor above the card');
+        assert.ok(released.bottom > released.nodeTop && released.bottom <= released.height - 11,
+            `release keeps the editor in view without flipping above the card: ${JSON.stringify(released)}`);
         await app.evaluate(`new Promise(resolve => {
             window.dispatchEvent(new Event('resize'));
             requestAnimationFrame(() => requestAnimationFrame(resolve));
@@ -443,13 +444,15 @@ test('parameter overlay follows a held canvas pan and clamps before release with
         for (const side of ['left', 'right', 'top', 'bottom']) {
             assert.ok(Math.abs(settled[side] - released[side]) < 1, `remeasuring after release moved the ${side} edge`);
         }
-        await pan('mousePressed', 420, 730);
+        // Start on blank canvas just above the side editor, clear of its footer.
+        const returnY = Math.floor(settled.top) - 12;
+        await pan('mousePressed', 420, returnY);
         try {
-            await pan('mouseMoved', 50, 130);
+            await pan('mouseMoved', 50, returnY - 600);
             await app.waitFor("document.getElementById('gesture-image').getBoundingClientRect().top < 80");
             assert.deepEqual(await app.evaluate('moves'), [150], 'do not switch back while held');
         } finally {
-            await pan('mouseReleased', 50, 130);
+            await pan('mouseReleased', 50, returnY - 600);
         }
         await app.waitFor(`document.getElementById('image-parameter-panel').getBoundingClientRect().top >
             document.getElementById('gesture-image').getBoundingClientRect().bottom`);
