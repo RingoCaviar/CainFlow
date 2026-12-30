@@ -59,10 +59,11 @@ class CanvasMcpStorageTests(unittest.TestCase):
                 'data': {'mediaOwnershipTemporaryOwners': [previous]}}
         saved = canvas_mcp_storage.save_saved_workflow(identity, initial['revision'], {**initial['document'], 'nodes': [node]})
         submitted = []
+        clip = (Path(__file__).parent / 'fixtures' / 'reference-clip.mp4').read_bytes()
 
         def provider(path, body):
             if path.endswith('/content'):
-                return 'video/mp4', b'new'
+                return 'video/mp4', clip
             if body:
                 submitted.append(f'task-{len(submitted)}')
                 return {'id': submitted[-1]}
@@ -101,18 +102,18 @@ class CanvasMcpStorageTests(unittest.TestCase):
         self.assertEqual(1, len({item['executionId'] for item in tasks}))
         if failure != 'archive':
             self.assertEqual(failure, run['status'], run)
-            self.assertEqual([b'new'], attempts)
+            self.assertEqual([clip], attempts)
             self.assertEqual(1, run['historySaved'])
             self.assertFalse(current['isSucceeded'])
             self.assertEqual(['previous', 'task-0'], [item['id'] for item in current['videos']])
             self.assertEqual('completed', tasks[0]['publication'])
             self.assertNotEqual('completed', task['publication'])
             self.assertEqual([*previous['assetKeys'], tasks[0]['assetId']], current['mediaAssetKeys'])
-            self.assertEqual(['data:video/mp4;base64,b2xk', 'data:video/mp4;base64,bmV3'],
+            self.assertEqual(['data:video/mp4;base64,b2xk', 'data:video/mp4;base64,' + base64.b64encode(clip).decode('ascii')],
                              [canvas_mcp_storage.load_workflow_media(key) for key in current['mediaAssetKeys']])
             self.assertEqual(['pan'], [item['prompt'] for item in MediaLibrary(self.storage).list_page(20)['items']])
             return
-        self.assertEqual([b'new', b'new'], attempts, run)
+        self.assertEqual([clip, clip], attempts, run)
         self.assertEqual('node_history_save_failed', run['nodeResults'][0]['errorCode'])
         for index, item in enumerate(tasks):
             self.assertEqual(index, item['index'])
