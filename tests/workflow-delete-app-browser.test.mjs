@@ -112,6 +112,15 @@ test('confirmed deletion removes a workflow whose media references are pending',
         assert.equal(pending.mediaStatus, 'pending-references');
         await app.evaluate("document.getElementById('btn-toggle-workflow').click()");
         await app.waitFor("document.querySelector('.workflow-item .workflow-save-retry')?.textContent.includes('素材同步未完成')");
+        await app.waitFor(`(() => {
+            const retry = document.querySelector('.workflow-item .workflow-save-retry');
+            const item = retry.closest('.workflow-item');
+            const name = item.querySelector('.workflow-item-name').getBoundingClientRect();
+            const menu = item.querySelector('.workflow-item-more').getBoundingClientRect();
+            const action = retry.getBoundingClientRect();
+            return name.width > 40 && name.right <= menu.left && action.top >= Math.max(name.bottom, menu.bottom)
+                && action.bottom <= item.getBoundingClientRect().bottom && retry.scrollWidth <= retry.clientWidth;
+        })()`);
         await deleteFromMenu(app, name);
         await app.waitFor(`!document.querySelector('${dialog}') && !document.body.inert`);
         assert.deepEqual(await app.evaluate('window.deleteRequests'), ['DELETE']);

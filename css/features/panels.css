@@ -821,8 +821,16 @@ body.workflow-sidebar-resizing * {
     white-space: nowrap;
 }
 
+.workflow-item:has(.workflow-save-retry) {
+    flex-wrap: wrap;
+    row-gap: 4px;
+}
+
 .workflow-save-retry {
-    flex: 0 0 auto;
+    order: 1;
+    flex: 0 0 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
     border: 1px solid currentColor;
     border-radius: 5px;
     padding: 5px 6px;
