@@ -327,7 +327,7 @@ export function createWorkflowManagerApi({
         refreshWorkflowCardState(tab.name);
     }
 
-    async function restoreHandoff(tab) {
+    async function restoreHandoff(tab, { openedFromFile = false } = {}) {
         const id = tab?.workflowId;
         const revision = tab?.data?.mediaOwnershipRevision;
         const epoch = tab?.data?.mediaOwnershipStorageEpoch;
@@ -342,9 +342,9 @@ export function createWorkflowManagerApi({
                 || saved.mediaOwnershipStorageEpoch !== epoch) return;
         const outcome = await finishPublishedWorkflow({ name: tab.name, document: saved, storageEpoch: epoch, migration });
         if (!current()) return;
-        // A copied file has no interrupted handoff in this library. Keep its
-        // revision for the next guarded save, without replaying foreign owners.
-        if (outcome.storageEpochMismatch) return;
+        // A freshly opened copy has no local handoff to replay. A restored
+        // session may have lost its storage, so keep the retry guard there.
+        if (openedFromFile && outcome.storageEpochMismatch) return;
         if (outcome.ok) {
             if (saveOutcomes.get(id)?.resume && !tab.dirty) autosave.forget(id);
             saveOutcomes.set(id, outcome);
@@ -561,7 +561,9 @@ export function createWorkflowManagerApi({
         try {
             const loading = options?.reloadFromFile || !getWorkflowTab(name);
             const result = await occupancy.duringOpen(reserve => workflowTargetSelection.activate(name, { ...options, reserve }));
-            if (result && loading && getActiveWorkflowName() === name) await restoreHandoff(getActiveWorkflowTab());
+            if (result && loading && getActiveWorkflowName() === name) {
+                await restoreHandoff(getActiveWorkflowTab(), { openedFromFile: true });
+            }
             finish(result === false && state.nodes.size === 0);
             return result;
         } catch (error) { finish(true); throw error; }

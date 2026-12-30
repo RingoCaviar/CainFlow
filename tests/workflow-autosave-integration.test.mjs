@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createWorkflowManagerApi } from '../js/features/workflow/workflow-manager.js';
 
-async function harness(t, { restoredDirty = false, storage = {}, results = [], protection } = {}) {
+async function harness(t, { restoredDirty = false, restoredDocument, storage = {}, results = [], protection } = {}) {
     const disk = new Map(), requests = [], notices = [];
     let text = 'first', fail = false, release = null, hold = false, renameStarted = false;
     const previous = globalThis.fetch;
@@ -54,7 +54,9 @@ async function harness(t, { restoredDirty = false, storage = {}, results = [], p
         documentRef: { getElementById: () => null }, windowRef: { setTimeout: () => 0 },
         localStorageRef: { getItem: () => null, setItem() {} }
     });
-    const data = id => ({ workflowId: id, nodes: [], connections: [], mediaOwnershipRevision: 0 });
+    if (restoredDocument) disk.set('A', structuredClone(restoredDocument));
+    const data = id => id === 'A' && restoredDocument ? structuredClone(restoredDocument)
+        : { workflowId: id, nodes: [], connections: [], mediaOwnershipRevision: 0 };
     await manager.activateRestoredWorkflowState({ workflowTabs: ['A', 'B'].map(name => ({ name, workflowId: name, data: data(name), dirty: restoredDirty && name === 'A' })),
         activeWorkflowId: 'A', activeWorkflowName: 'A', workflowData: data('A') });
     return { manager, state, disk, requests, notices, edit(value) { text = value; manager.syncActiveWorkflowBeforeSessionSave({ dirty: true }); },
@@ -201,6 +203,17 @@ test('manual and automatic recovery finish the published revision without writin
     assert.equal(protectedKeys.size, 0);
     assert.deepEqual(h.disk.get('A').nodes[1].data.mediaAssetKeys, ['media:one', 'media:two']);
     assert.equal(h.manager.hasPendingAutosave(), false);
+});
+
+test('a restored session from another storage epoch keeps the retry and never overwrites its saved file', async t => {
+    const restoredDocument = { workflowId: 'A', nodes: [], connections: [], mediaOwnershipRevision: 8,
+        mediaOwnershipStorageEpoch: 'other' };
+    const h = await harness(t, { restoredDocument });
+    assert.equal(h.manager.hasPendingAutosave(), true);
+    h.edit('changed while disconnected');
+    assert.equal(await h.manager.saveActiveWorkflow(), false);
+    assert.deepEqual(h.requests, []);
+    assert.deepEqual(h.disk.get('A'), restoredDocument);
 });
 
 test('opening a file copied from another library preserves its references and allows a new revision', async t => {
