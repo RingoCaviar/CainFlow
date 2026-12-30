@@ -203,6 +203,23 @@ test('manual and automatic recovery finish the published revision without writin
     assert.equal(h.manager.hasPendingAutosave(), false);
 });
 
+test('opening a file copied from another library preserves its references and allows a new revision', async t => {
+    const publications = [];
+    const result = { id: 'image', type: 'ImageGenerate', data: { mediaAssetKeys: ['media:old'] } };
+    const h = await harness(t, { results: [result], storage: {
+        recordMediaWorkflowRevision: async (...args) => (publications.push(args.slice(0, 3)), true)
+    } });
+    h.disk.set('C', { workflowId: 'C', nodes: [result], connections: [], mediaOwnershipRevision: 8,
+        mediaOwnershipStorageEpoch: 'other' });
+    assert.equal(await h.manager.openWorkflow('C'), true);
+    assert.deepEqual(publications, []);
+    assert.equal(h.manager.hasPendingAutosave(), false);
+    h.edit('moved');
+    assert.equal(await h.manager.saveActiveWorkflow(), true);
+    assert.deepEqual(publications, [['C', 9, 'epoch']]);
+    assert.deepEqual(h.disk.get('C').nodes[1].data.mediaAssetKeys, ['media:old']);
+});
+
 test('reading a duplicate and opening its repaired identity cannot publish the original media revision', async t => {
     const publications = [];
     const h = await harness(t, { storage: {

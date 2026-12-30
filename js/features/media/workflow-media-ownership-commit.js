@@ -149,7 +149,11 @@ export function createWorkflowMediaOwnershipCommitter({
 
         const safety = await getStorageSafetyStatus();
         const storageEpoch = String(safety?.storageEpoch || '');
-        if (!storageEpoch || (progress.expectedStorageEpoch && storageEpoch !== progress.expectedStorageEpoch)) return false;
+        if (!storageEpoch) return false;
+        if (progress.expectedStorageEpoch && storageEpoch !== progress.expectedStorageEpoch) {
+            progress.storageEpochMismatch = true;
+            return false;
+        }
         progress.storageEpoch = storageEpoch;
         const staleExpectationKeys = Array.from(expectedOwnerGenerations.entries())
             .filter(([key, value]) => key.startsWith(`${workflowId}\0`) && value.storageEpoch && value.storageEpoch !== storageEpoch)

@@ -2,8 +2,12 @@
 const recovery = document.getElementById('startup-recovery');
 const message = recovery?.querySelector('p');
 let startupFinished = false;
-const waitingTimer = setTimeout(() => {
+let waitingTimer = setTimeout(function checkStartup() {
     if (startupFinished || !recovery) return;
+    if (document.getElementById('workflow-confirm-dialog')?.getClientRects().length) {
+        waitingTimer = setTimeout(checkStartup, 20000);
+        return;
+    }
     if (message) message.textContent = '启动仍未完成，请稍候。若长时间没有变化，可以手动重新加载。';
     recovery.hidden = false;
 }, 20000);

@@ -13,7 +13,9 @@ test('startup shell recovers late success and shows generic failure without repe
             const startup=new Promise((resolve,reject)=>{finish=()=>failed?reject(new Error('PRIVATE-KEY')):resolve();});
             const message={textContent:''};
             const recovery={hidden:true,querySelector:()=>message};
-            const context=vm.createContext({document:{getElementById:()=>recovery},
+            let confirming=true;
+            const context=vm.createContext({document:{getElementById:id=>id==='startup-recovery'?recovery:
+                id==='workflow-confirm-dialog' && confirming ? {getClientRects:()=>[{}]} : null},
                 setTimeout(fn){timer=fn;return 1;},clearTimeout(){cleared++;}});
             const dependency=new vm.SyntheticModule(['bootstrapCainFlowApp'],function(){
                 this.setExport('bootstrapCainFlowApp',()=>{calls++;return startup;});
@@ -22,6 +24,8 @@ test('startup shell recovers late success and shows generic failure without repe
             const entry=new vm.SourceTextModule(source,{context,importModuleDynamically:()=>dependency});
             await entry.link(()=>{});await entry.evaluate();
             await new Promise(setImmediate);
+            timer();assert.equal(recovery.hidden,true);
+            confirming=false;
             timer();assert.equal(recovery.hidden,false);assert.match(message.textContent,/仍未完成/);
             finish();await new Promise(setImmediate);
             assert.equal(calls,1);assert.equal(cleared,1);assert.equal(recovery.hidden,!failed);

@@ -342,6 +342,9 @@ export function createWorkflowManagerApi({
                 || saved.mediaOwnershipStorageEpoch !== epoch) return;
         const outcome = await finishPublishedWorkflow({ name: tab.name, document: saved, storageEpoch: epoch, migration });
         if (!current()) return;
+        // A copied file has no interrupted handoff in this library. Keep its
+        // revision for the next guarded save, without replaying foreign owners.
+        if (outcome.storageEpochMismatch) return;
         if (outcome.ok) {
             if (saveOutcomes.get(id)?.resume && !tab.dirty) autosave.forget(id);
             saveOutcomes.set(id, outcome);
@@ -1048,6 +1051,7 @@ export function createWorkflowManagerApi({
                 expectedStorageEpoch: storageEpoch
             });
             recovery.mediaStatus = progress.mediaStatus;
+            recovery.storageEpochMismatch = progress.storageEpochMismatch === true;
             recovery.missingAsset = progress.missingAsset === true;
             recovery.storageEpoch ||= progress.storageEpoch;
             if (progress.mediaStatus !== 'committed') throw progress.error || new Error('媒体交接中断');
