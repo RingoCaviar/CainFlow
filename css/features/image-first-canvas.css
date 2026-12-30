@@ -286,6 +286,10 @@ html:root #canvas-container .node:is(.image-first-card, .node-text) > :is(.node-
 }
 
 html:root #canvas-container .node:is(.image-first-card, .node-text).selected > .node-header { display: flex; }
+.node:is(.image-first-card, .node-text):is(.selected, :hover, :focus-within) > .winter-snow-cap {
+    transform-origin: bottom;
+    transform: scaleY(.12);
+}
 .node > .image-first-card-name {
     color: var(--text-primary);
     font: 600 14px/24px var(--font);

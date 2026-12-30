@@ -3048,7 +3048,8 @@ export function createConnectionsApi({
                 connection.to.port === portEl.dataset.port
             )).length;
             const label = portEl.querySelector('.port-label');
-            const baseLabel = portEl.dataset.baseLabel || '参考图';
+            // One shared port represents every slot in the protocol template.
+            const baseLabel = portEl.dataset.baseLabel?.replaceAll('{index}', '').trim() || '参考图';
             if (label) label.textContent = count > 0 ? `${baseLabel} · ${count}` : baseLabel;
         });
 

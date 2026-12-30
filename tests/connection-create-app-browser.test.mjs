@@ -459,6 +459,11 @@ test('creating a protocol-driven video node from an image output uses its select
         await app.waitFor("document.querySelectorAll('.node-video-generate').length===1");
         const target = await app.evaluate("document.querySelector('.node-video-generate').id");
         await assertConnected(app, 'source', target, 'image_1');
+        assert.equal(await app.evaluate(`document.querySelector('.node-video-generate [data-port="referenceImages"] .port-label').textContent`), '参考图');
+        await app.evaluate("document.querySelector('#source .node-port.output').focus()");
+        await app.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter' });
+        await app.waitFor("document.querySelector('.canvas-connection-choice')?.textContent.includes('新增参考图')");
+        assert.doesNotMatch(await app.evaluate("document.querySelector('.canvas-connection-choice').textContent"), /\{index\}/);
         assert.deepEqual(await savedConnections(app), [{ from: { nodeId: 'source', port: 'image' }, to: { nodeId: target, port: 'image_1' } }]);
     });
 });
