@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { startCainflowServer } from './helpers/browser-theme-fixture.mjs';
-import { startRelay, alias, answer, prompt, route } from './fixtures/model-api/relay.mjs';
+import { startRelay, alias, answer, prompt, route, videoBytes } from './fixtures/model-api/relay.mjs';
 
 function useFixtureCatalog(t) {
     // Load the published catalog in this test process with only its copies file changed.
@@ -130,7 +130,7 @@ for (const platform of ['Local', 'Web']) {
         const { id } = await engine.submit(engine.planVideo({ ...video, prompt }));
         assert.equal(id, 'relay-task');
         assert.equal((await engine.query(video, id)).status, 'completed');
-        assert.equal(await (await engine.download(video, id)).text(), 'fixture-video');
+        assert.deepEqual(Buffer.from(await (await engine.download(video, id)).arrayBuffer()), videoBytes);
         assert.deepEqual(calls.map(c => c.path), ['/v2/retouch', '/cinema/create', '/cinema/relay-task/status', '/cinema/relay-task/file']);
         assert.ok(calls.every(c => c.authorized && c.site === 'relay'));
         assert.deepEqual(calls[0].body.engine, [alias]);

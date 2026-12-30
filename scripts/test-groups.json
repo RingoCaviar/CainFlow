@@ -32,6 +32,10 @@
     }
   ],
   "rules": [
+    {
+      "pattern": "^tests/fixtures/reference-clip[.]mp4$",
+      "tests": ["tests/model-provider-onboarding.test.mjs", "tests/provider-protocol-cutover.test.mjs", "tests/saved-canvas-execution.test.mjs", "tests/test_canvas_mcp_bridge.py"]
+    },
     {"pattern": "^js/features/(model-api|execution)/protocols/kling-video\\.js$", "tests": ["tests/model-media-plan.test.mjs", "tests/generation-input-projection.test.mjs", "tests/canvas-mcp-actions.test.mjs", "tests/model-media-tasks.test.mjs", "tests/model-media-bridges.test.mjs", "tests/provider-video-app-browser.test.mjs", "tests/web-video-browser.test.mjs"]},
     {"pattern": "^js/features/media/media-controller\\.js$", "tests": ["tests/image-first-integrated-app-browser.test.mjs", "tests/web-node-parity-browser.test.mjs"]},
     {"pattern": "^js/features/execution/(media-input-plan|model-file-attachments)\\.js$", "tests": ["tests/image-generation-size.test.mjs", "tests/saved-canvas-execution.test.mjs", "tests/model-media-plan.test.mjs"]},

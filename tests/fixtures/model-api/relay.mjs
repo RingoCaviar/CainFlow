@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { path as urlImagePath } from './openlux-seedream.mjs';
 
@@ -6,6 +7,7 @@ export const alias = 'Cedar.Spring-07';
 export const prompt = '只回复测试结果';
 export const answer = '数据接入成功';
 export const route = '/tenant/blue/dialogue:generate';
+export const videoBytes = readFileSync(new URL('../reference-clip.mp4', import.meta.url));
 const usage = { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 };
 
 // Separate listeners catch a request that keeps the right path but goes to the wrong provider.
@@ -38,7 +40,7 @@ async function listen(t, calls, expected, path) {
             if (!authorized) return response.writeHead(401).end();
             if (aurora) {
                 if (request.url.endsWith('/file')) {
-                    return response.writeHead(200, { 'content-type': 'video/mp4' }).end('fixture-video');
+                    return response.writeHead(200, { 'content-type': 'video/mp4' }).end(videoBytes);
                 }
                 const payload = request.url.startsWith('/cinema/')
                     ? { job: { code: 'relay-task', state: request.method === 'GET' ? 'completed' : 'queued' } }
@@ -52,7 +54,7 @@ async function listen(t, calls, expected, path) {
                     .end(JSON.stringify(refusal ? { error: { message: 'fixture refusal' } } : { data: [item] }));
             }
             if (request.url === '/v1/videos/' + expected + '-task/content' && request.method === 'GET') {
-                return response.writeHead(200, { 'content-type': 'video/mp4' }).end('fixture-video');
+                return response.writeHead(200, { 'content-type': 'video/mp4' }).end(videoBytes);
             }
             const reject = expected === 'prior' && body.duration === '10s';
             response.writeHead(reject ? 400 : 200, { 'content-type': 'application/json' });

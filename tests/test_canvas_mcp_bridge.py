@@ -22,7 +22,7 @@ from backend.services.storage_service import StorageService
 from backend.services.workflow_snapshot_service import WorkflowSnapshots
 from tests.helpers.canvas_mcp_models import isolated_model_grants, media_configuration
 
-VIDEO_BYTES = bytes.fromhex('00000018667479706d703432000000006d70343269736f6d000000086d646174')
+VIDEO_BYTES = (Path(__file__).parent / 'fixtures' / 'reference-clip.mp4').read_bytes()
 TOKEN = 'canvas-mcp-test-token-0123456789abcdef'
 CALL = '/api/canvas-mcp/call'
 SETTINGS = '/api/canvas-mcp/settings'

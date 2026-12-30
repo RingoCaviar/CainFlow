@@ -628,7 +628,7 @@ test('saved conversations attach canvas and pinned history mentions and reject m
 });
 
 test('saved video generation uses the registered declarative protocol and stores video media in both document projections', async () => {
-    const controlledBytes = Buffer.from('00000018667479706d703432000000006d70343269736f6d000000086d646174', 'hex');
+    const controlledBytes = await readFile(new URL('./fixtures/reference-clip.mp4', import.meta.url));
     const dataUrl = `data:video/mp4;base64,${controlledBytes.toString('base64')}`;
     const model = { id: 'video-model', modelId: 'seedance2.0', taskType: 'video', protocol: 'veo-openai', providerIds: ['provider'] };
     const imageUrl = 'https://controlled.test/reference.png';
