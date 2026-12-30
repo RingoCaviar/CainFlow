@@ -101,7 +101,7 @@ export async function reloadAppBrowser({ evaluate, send, waitFor }) {
 
 // Legacy graph fixtures intentionally retain their Save nodes. Cancel only the
 // retirement prompt; migration tests can opt out and exercise either response.
-export async function withAppBrowser(session, task, { repoDirectory, initScript, mediaFeatures, preserveRetiredSaveNodes = true, commandTimeoutMs = 15000 } = {}) {
+export async function withAppBrowser(session, task, { repoDirectory, initScript, mediaFeatures, preserveRetiredSaveNodes = true, commandTimeoutMs = 15000, startupTimeoutMs } = {}) {
     const serverStart = performance.now();
     // Start a blank, isolated browser while Python prepares its data. Wait for
     // both launches even on failure so the successful sibling is always closed.
@@ -250,11 +250,11 @@ export async function withAppBrowser(session, task, { repoDirectory, initScript,
         if (mediaFeatures) await send('Emulation.setEmulatedMedia', { features: mediaFeatures });
         await send('Page.navigate', { url: server.baseUrl });
         try {
-            await waitFor(appInteractive);
+            await waitFor(appInteractive, startupTimeoutMs);
         } catch (error) {
             if (!String(error).includes('Failed to fetch dynamically imported module')) throw error;
             await send('Page.reload', { ignoreCache: true });
-            await waitFor(appInteractive);
+            await waitFor(appInteractive, startupTimeoutMs);
         }
         await waitForPaint(evaluate);
         testMetrics.browserBootMs += performance.now() - serverReady;

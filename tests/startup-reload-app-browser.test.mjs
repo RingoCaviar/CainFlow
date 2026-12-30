@@ -189,7 +189,10 @@ test('loading 100 image nodes batches restore scheduling without dropping nodes'
         assert.equal(await app.evaluate("document.querySelectorAll('#nodes-layer>.node').length"), 100);
         const frames = await app.evaluate('window.restoreSchedulingFrames || 0');
         assert.ok(frames > 0 && frames < 100, `100 restores should share frame budgets instead of scheduling ${frames} frames`);
-    }, { initScript: `window.restoreSchedulingFrames=0;const append=Node.prototype.appendChild;
+    }, {
+        // Restoring 100 image frames under concurrent browser load can outlast the usual startup wait.
+        startupTimeoutMs: 15000,
+        initScript: `window.restoreSchedulingFrames=0;const append=Node.prototype.appendChild;
         Node.prototype.appendChild=function(child){const result=append.call(this,child);
             if(child.tagName==='IFRAME'&&child.contentWindow){const frame=child.contentWindow;const raf=frame.requestAnimationFrame.bind(frame);
                 frame.requestAnimationFrame=callback=>{if(callback.name==='runNextImageRestoreTask')window.restoreSchedulingFrames++;return raf(callback);};}
