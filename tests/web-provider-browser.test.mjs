@@ -196,7 +196,7 @@ test('Web remembers authorization by default and fetches the selected catalog on
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     t.after(() => { server.closeAllConnections(); server.close(); });
-    await withSite('/', async ({ evaluate, waitFor, click, send }) => {
+    await withSite('/', async ({ evaluate, waitFor, click, send, mouse, point }) => {
         await click('#btn-settings');
         await click('#btn-add-provider');
         await evaluate(`(() => {
@@ -205,9 +205,14 @@ test('Web remembers authorization by default and fetches the selected catalog on
                 const input = document.querySelector('[data-field='+field+']');
                 input.value = value;
                 input.dispatchEvent(new Event('input',{bubbles:true}));
-                input.dispatchEvent(new Event('blur'));
+                if (field === 'apikey') input.focus();
+                else input.dispatchEvent(new Event('blur'));
             }
         })()`);
+        const button = await point('.card-btn-fetch-models');
+        await mouse('mousePressed', button);
+        await mouse('mouseReleased', button);
+        await waitFor('document.querySelector("#provider-models-dialog")?.innerText.includes("获取失败")');
         const connected = 'document.querySelector("[data-field=apikey]")?.readOnly';
         await waitFor(connected);
         const reload = async () => {

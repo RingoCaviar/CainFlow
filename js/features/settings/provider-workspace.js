@@ -351,6 +351,12 @@ export function createProviderWorkspace(ctx, store, dialogs, models) {
             renderConnection(current());
             panel.querySelector('[data-field=apikey]').focus();
         };
+        // Both actions save the draft themselves. Keep focus in the input until
+        // click so a fast blur-save cannot replace the pressed button first.
+        if (editing) panel.querySelector('.provider-model-tools').onmousedown = event => {
+            if (event.button === 0 && event.target.closest('button')
+                && doc.activeElement?.matches('input[data-field]')) event.preventDefault();
+        };
         panel.querySelector('#btn-add-model').onclick = () => manual(store.activeProviderId);
         panel.querySelector('.card-btn-fetch-models').onclick = () => fetchList(store.activeProviderId);
         panel.querySelector('.key-reveal').onclick = event => panel.querySelector('[data-field=apikey]').type === 'text'

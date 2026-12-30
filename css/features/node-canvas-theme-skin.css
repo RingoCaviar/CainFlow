@@ -321,6 +321,11 @@ html:root #canvas-container .node-chat-response-heading {
     color: var(--text-primary);
 }
 
+html:root #canvas-container .node-chat:has(> .node-failure-indicator:not(.hidden)) .node-chat-response-heading {
+    padding-inline-start: 56px;
+    flex-wrap: wrap;
+}
+
 html:root #canvas-container .node-chat-response-actions > button {
     position: static;
     width: auto;

@@ -139,6 +139,11 @@ test('Web streams through the selected provider once and never replays an uncert
                 const reason = { interrupted: '中断', deny: '跨源预检', timeout: '首字超时' }[mode];
                 await waitFor(stopped);
                 await openNodeFailure(app, 'chat');
+                assert.ok(await evaluate(`(() => {
+                    const badge = document.querySelector('#chat .node-failure-indicator').getBoundingClientRect();
+                    const title = document.querySelector('#chat-response-label').getBoundingClientRect();
+                    return badge.right <= title.left || badge.bottom <= title.top;
+                })()`), 'failure badge leaves the reply title visible');
                 assert.match(await evaluate('document.querySelector("#error-modal-msg").textContent'), new RegExp(reason));
                 await app.click('#modal-error .modal-footer button:last-child');
             }
