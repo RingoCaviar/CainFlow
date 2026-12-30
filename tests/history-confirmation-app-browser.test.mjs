@@ -40,8 +40,10 @@ test('history batch button toggles selection and toolbar fits narrow sidebars', 
         assert.equal(await app.evaluate("document.getElementById('btn-history-batch').getAttribute('aria-pressed')"), 'false');
         await app.evaluate("document.getElementById('btn-history-batch').click()");
         await app.waitFor("document.getElementById('selected-count').textContent === '0'");
-        for (const columns of [2, 1]) {
-            if (columns === 1) await app.evaluate("document.getElementById('btn-col-decrease').click()");
+        for (const columns of [2, 3]) {
+            if (columns === 3) await app.evaluate("document.getElementById('btn-col-increase').click()");
+            assert.equal(await app.evaluate("document.getElementById('btn-col-decrease').disabled"), columns === 2);
+            assert.equal(await app.evaluate("document.getElementById('history-grid-cols-label').textContent"), String(columns));
             assert.equal(await app.evaluate(`(() => {
                 const toolbar = document.getElementById('history-batch-toolbar');
                 const bounds = toolbar.getBoundingClientRect();
@@ -51,6 +53,10 @@ test('history batch button toggles selection and toolbar fits narrow sidebars', 
                         return rect.left >= bounds.left && rect.right <= bounds.right && rect.height <= 40;
                     });
             })()`), true, `${columns} columns: toolbar fits without crushed labels`);
+            assert.equal(await app.evaluate(`(() => {
+                const grid = document.getElementById('history-list');
+                return grid.scrollWidth <= grid.clientWidth && grid.querySelector('.history-card').offsetWidth === 145;
+            })()`), true, `${columns} columns: fixed history tiles fit without horizontal scrolling`);
         }
         await app.evaluate("document.getElementById('btn-batch-cancel').click()");
         await app.waitFor("!document.querySelector('#history-list .multi-select-mode')");

@@ -40,6 +40,10 @@ export function createHistoryPanelApi({
         const label = documentRef.getElementById('history-grid-cols-label');
         if (sidebar) sidebar.style.setProperty('--history-grid-cols', normalized);
         if (label) label.textContent = normalized;
+        const decrease = documentRef.getElementById('btn-col-decrease');
+        const increase = documentRef.getElementById('btn-col-increase');
+        if (decrease) decrease.disabled = normalized === 2;
+        if (increase) increase.disabled = normalized === 5;
     }
 
     async function hydrateHistoryItem(itemId) {

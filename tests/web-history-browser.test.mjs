@@ -209,6 +209,15 @@ test('directory history discovers nested files and reopens original video indepe
             ['nested/manual.png']);
         await click('#btn-history');
         await waitFor('document.querySelectorAll("#history-list .history-card").length === 2');
+        assert.equal(await evaluate(`(() => {
+            const grid = document.getElementById('history-list');
+            return grid.scrollWidth <= grid.clientWidth && grid.querySelector('.history-card').offsetWidth === 145;
+        })()`), true, 'both fixed history tiles fit without horizontal scrolling');
+        assert.equal(await evaluate("document.getElementById('btn-col-decrease').disabled"), true);
+        for (let i = 2; i < 5; i++) await click('#btn-col-increase');
+        assert.equal(await evaluate("document.getElementById('btn-col-increase').disabled"), true);
+        for (let i = 5; i > 2; i--) await click('#btn-col-decrease');
+        assert.equal(await evaluate("document.getElementById('btn-col-decrease').disabled"), true);
         await click('#history-list .history-card[data-id="' + id + '"]');
         await waitFor('document.querySelector("#history-preview-video")?.videoWidth === 32');
         await evaluate(`document.addEventListener('click', event => {

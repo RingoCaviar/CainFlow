@@ -325,6 +325,11 @@ body.toolbar-controls-active .help-panel {
     min-width: 24px;
 }
 
+.history-grid-stepper .icon-btn:disabled {
+    opacity: .45;
+    cursor: default;
+}
+
 .history-grid-stepper .icon-btn:not(:hover, :focus-visible) {
     border-color: transparent;
     background: transparent;
@@ -365,14 +370,16 @@ body.toolbar-controls-active .help-panel {
     padding: 0;
 }
 
-.history-grid {
+.drawer-content.history-grid {
     display: grid;
     /* Use fixed widths for thumbnails to fulfill user request "thumbnails don't scale" */
     grid-template-columns: repeat(var(--history-grid-cols, 2), 145px);
     grid-auto-rows: 145px;
     align-content: start;
     gap: 6px;
-    padding: 8px;
+    /* Leave room for the drawer border and a native scrollbar. */
+    padding: 8px 7px;
+    justify-content: safe center;
 }
 
 .history-grid:has(> .history-empty) {
