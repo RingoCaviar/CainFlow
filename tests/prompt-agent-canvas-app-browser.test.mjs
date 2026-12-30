@@ -271,6 +271,7 @@ test('plan buttons create independent batches while previous image requests rema
         await app.waitFor("Boolean(document.querySelector('.prompt-agent-canvas-plan'))");
         const click=label=>app.evaluate(`[...document.querySelectorAll('.prompt-agent-actions-primary button')].find(b=>b.textContent===${JSON.stringify(label)}).click()`);
         assert.deepEqual(await app.evaluate("[...document.querySelectorAll('.prompt-agent-actions-primary button')].filter(b=>!b.hidden).map(b=>b.textContent)"),['运行','仅应用']);
+        assert.match(await app.evaluate("document.querySelector('.prompt-agent-plan-footer').innerText"), /每次.*新建一批节点/);
         const onClick = await app.evaluate(`(() => {
             const button = [...document.querySelectorAll('.prompt-agent-actions-primary button')].find(b => b.textContent === '运行');
             button.click();

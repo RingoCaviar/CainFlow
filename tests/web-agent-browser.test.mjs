@@ -96,6 +96,25 @@ test('Web Agent keeps its draft on blank canvas clicks until explicitly closed',
     await app.waitFor('!document.querySelector("#prompt-agent-panel.active")');
 }));
 
+test('Web Agent explains fresh batches before and after applying without running', async t => withSite('/', async app => {
+    const calls = await provider(t, app, () => ({ intent: 'generate', canvasPlan: { version: 1,
+        steps: [{ id: 'sunset', type: 'ImageGenerate', parameters: { prompt: 'harbor' } }], connections: [] } }));
+    await importCanvas(app);
+    await open(app);
+    await app.click('#prompt-agent-model + button');
+    await app.click('#prompt-agent-model-menu [data-provider-id]');
+    await app.click('#prompt-agent-image-model + button');
+    await app.click('#prompt-agent-image-model-menu [data-provider-id]');
+    await chat(app, '新建一个生图节点，画海港');
+    const footer = "document.querySelector('.prompt-agent-plan-footer')";
+    await app.waitFor(footer + ' !== null');
+    assert.match(await app.evaluate(footer + '.innerText'), /每次.*新建一批节点/);
+    await app.evaluate(`[...${footer}.querySelectorAll('button')].find(button => button.textContent === '仅应用').click()`);
+    await app.waitFor(footer + ".innerText.includes('已应用并保存')");
+    assert.match(await app.evaluate(footer + '.innerText'), /在画布上操作/);
+    assert.equal(calls.length, 1);
+}));
+
 test('Web Agent previews and saves edits and new nodes despite a step ID collision', async t => withSite('/', async app => {
     const calls = await provider(t, app, () => ({ intent: 'generate', canvasPlan: { version: 1,
         steps: [{ id: 'gen', type: 'Text', parameters: { text: 'independent' }, execute: false },

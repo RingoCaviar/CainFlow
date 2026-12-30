@@ -197,12 +197,14 @@ export function renderCanvasPlan({ confirmedParameters = () => {}, documentRef, 
     const refresh = element('button', '刷新变更清单', overview); refresh.type = 'button'; refresh.hidden = inPlace;
     const footer = element('footer', ''); footer.className = 'prompt-agent-plan-footer';
     const status = element('p', '', footer); status.setAttribute('role', 'status');
+    const createsBatch = !inPlace && plan.steps.some(step => step.execute !== false);
+    if (createsBatch) element('p', '每次点击“运行”都会新建一批节点。要运行已保存的节点，请在画布上操作。', footer);
     const actions = element('div', '', footer); actions.className = 'prompt-agent-canvas-actions';
     const primaryActions = element('div', '', actions); primaryActions.className = 'prompt-agent-actions-primary';
     const execute = element('button', '运行', primaryActions), apply = element('button', '仅应用', primaryActions);
     execute.className = 'btn btn-primary';
-    execute.title = '先应用该方案，再执行相关节点';
-    apply.title = '保存画布修改，等你决定何时运行';
+    execute.title = createsBatch ? '新建一批节点并运行' : '先应用该方案，再执行相关节点';
+    apply.title = createsBatch ? '只新建并保存节点，不运行' : '保存画布修改，等你决定何时运行';
     if (plan.deletes?.length) apply.title = '确认删除列出的节点并保存画布';
     const retry = element('button', '重试未完成步骤', actions), undo = element('button', '撤销本次画布操作', actions);
     const copy = plan.offerCopy ? element('button', '创建副本', actions) : null;
@@ -320,7 +322,7 @@ export function renderCanvasPlan({ confirmedParameters = () => {}, documentRef, 
         for (const select of list.querySelectorAll('select, .thinking-control input, .thinking-control button')) select.disabled = busy;
         if (unavailable) status.textContent = unavailable;
         else if (!busy && lastUnavailable && status.textContent === lastUnavailable) status.textContent = '尺寸与模型已校验，确认后可应用。';
-        else if (!busy && !status.textContent) status.textContent = execute.hidden
+        else if (!busy && !status.textContent) status.textContent = execute.hidden || createsBatch
             ? '待确认' : '待确认 · 运行会先应用方案，再执行相关节点';
         lastUnavailable = unavailable;
         if (running().length && !refreshTimer) refreshTimer = setInterval(() => { if (isCurrent()) sync(); }, 250);
