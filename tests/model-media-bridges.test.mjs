@@ -201,6 +201,7 @@ for (const { protocolId, modelId, path, params, photoPort } of videoCases) {
         const calls = [], published = [];
         let url = endpoint + '/clip.webm';
         const webm = Buffer.from('1a45dfa39f4286810142f7810142f2810442f381084282847765626d4287810242858102', 'hex');
+        let nativeVideo = webm;
         let resultResponse = () => new Response(webm, { headers: { 'content-type': 'application/octet-stream' } });
         let chunk;
         const transport = createModelTransport(({ action, data }) => {
@@ -209,7 +210,7 @@ for (const { protocolId, modelId, path, params, photoPort } of videoCases) {
                 calls.push(op);
                 const poll = link ? { id: 't', status: 'succeeded', content: { video_url: url } } : { id: 't', status: 'completed' };
                 const reply = kling ? klingReply('t', op === 'create' ? null : url) : op === 'create' ? { id: 't' } : poll;
-                chunk = btoa(op === 'download' ? 'clip' : JSON.stringify(reply));
+                chunk = op === 'download' ? nativeVideo.toString('base64') : btoa(JSON.stringify(reply));
                 return { result: { status: 200, headers: { 'content-type': op === 'download' ? 'video/webm' : 'application/json' } } };
             }
             const result = chunk ? { chunk } : { done: true };
@@ -230,8 +231,15 @@ for (const { protocolId, modelId, path, params, photoPort } of videoCases) {
         await runVideo();
         assert.deepEqual(calls, ['create', 'poll', link ? 'result' : 'download']);
         assert.equal(node.data.mediaTaskBinding.acquisition, 'completed');
-        const expected = ['data:video/webm;base64,' + (link ? webm.toString('base64') : btoa('clip'))];
-        if (link) {
+        const expected = ['data:video/webm;base64,' + webm.toString('base64')];
+        if (!link) {
+            calls.length = 0;
+            nativeVideo = Buffer.from('not a video');
+            await assert.rejects(runVideo, { failureCategory: 'no_video_in_response' });
+            assert.deepEqual(calls, ['create', 'poll', 'download']);
+            assert.equal(node.data.mediaTaskBinding.acquisition, 'failed');
+            assert.deepEqual(published, expected);
+        } else {
             calls.length = 0;
             resultResponse = () => new Response(webm, { headers: { 'content-type': 'video/webm' } });
             await runVideo();

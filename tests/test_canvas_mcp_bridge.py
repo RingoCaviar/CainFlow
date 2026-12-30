@@ -22,6 +22,7 @@ from backend.services.storage_service import StorageService
 from backend.services.workflow_snapshot_service import WorkflowSnapshots
 from tests.helpers.canvas_mcp_models import isolated_model_grants, media_configuration
 
+VIDEO_BYTES = bytes.fromhex('00000018667479706d703432000000006d70343269736f6d000000086d646174')
 TOKEN = 'canvas-mcp-test-token-0123456789abcdef'
 CALL = '/api/canvas-mcp/call'
 SETTINGS = '/api/canvas-mcp/settings'
@@ -99,7 +100,7 @@ def image_provider(holds=None, formats=None, on_poll=None):
                 body = json.dumps({'id': 'job-1', 'status': 'completed'}).encode()
                 kind = 'application/json'
             elif self.path == '/v1/videos/job-1/content':
-                body, kind = b'local video', 'video/mp4'
+                body, kind = VIDEO_BYTES, 'video/mp4'
             else:
                 return self.send_error(404)
             self.send_response(200)
@@ -962,7 +963,7 @@ class CanvasMcpServiceTests(unittest.TestCase):
             self.assertEqual(complete['localTaskId'], pending['localTaskId'])
             self.assertEqual(complete['assetId'], run['nodeResults'][0]['mediaAssetKeys'][0])
             self.assertEqual(complete['counts'], {'generation': 1, 'poll': 1, 'download': 1})
-            self.assertEqual(app.storage_service.get_asset(complete['assetId'])[1], b'local video')
+            self.assertEqual(app.storage_service.get_asset(complete['assetId'])[1], VIDEO_BYTES)
 
     def test_run_uses_saved_model_and_persists_generated_image_without_any_window(self):
         from backend.services import canvas_mcp_app_data as app

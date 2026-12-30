@@ -279,9 +279,9 @@ export async function generateSavedVideos(node, inputs, { state, signal, transpo
             const download = await providerResponse(temporary ? requestResult : requestProvider,
                 { ...result, method: 'GET', signal: downloadSignal });
             const video = await download.blob();
-            // Validate before the task records a successful download. Temporary links can return generic binary data.
-            const mime = temporary ? await detectVideoMime(video) : video.type;
-            if (!video.size || !/^video\/[\w.+-]+$/i.test(mime)) throw savedExecutionError('no_video_in_response');
+            // A native download endpoint can return an error body even with a video MIME type.
+            const mime = await detectVideoMime(video);
+            if (!mime) throw savedExecutionError('no_video_in_response');
             return `data:${mime};base64,${Buffer.from(await video.arrayBuffer()).toString('base64')}`;
         });
         await publishVideo({ dataUrl, id, status: 'completed', prompt });

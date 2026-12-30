@@ -86,7 +86,7 @@ async function startSite(t, app, template) {
         }
         if (req.url.endsWith('/content')) {
             if (mode.denyDownload) res.removeHeader('Access-Control-Allow-Origin');
-            return res.writeHead(200, {'Content-Type':'video/webm'}).end(video);
+            return res.writeHead(200, {'Content-Type':'video/webm'}).end(mode.badVideo ? 'not a video' : video);
         }
         if (mode.denyPoll && req.method === 'GET') res.removeHeader('Access-Control-Allow-Origin');
         if (mode.queued && req.method === 'GET') {
@@ -302,6 +302,19 @@ test('Web recovers a CORS-blocked video from a fresh signed link without leaking
     assert.equal(calls.filter(([method]) => method === 'POST').length, 1);
     assert.deepEqual(await originalVideos(app), [Array.from(video)]);
     assert.doesNotMatch(JSON.stringify(await app.evaluate('movie()')), /token=private|test-web-video-secret/);
+}));
+
+test('Web rejects a text body labeled as WebM without resubmitting the video', async t => withSite('/preview/', async app => {
+    const { calls, mode } = await startSite(t, app);
+    mode.queued = false;
+    mode.badVideo = true;
+    await readState(app);
+    await app.evaluate(runWorkflowShortcut);
+    await app.waitFor('movie().then(n=>n?.mediaTaskBinding?.acquisition==="failed")');
+    await openNodeFailure(app, 'movie');
+    await app.waitFor('document.body.innerText.includes("不是有效视频")');
+    assert.equal(calls.filter(([method]) => method === 'POST').length, 1);
+    assert.deepEqual(await originalVideos(app), []);
 }));
 
 test('Web retries video persistence without creating a new task', async t => withSite('/preview/', async app => {

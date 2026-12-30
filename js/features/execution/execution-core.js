@@ -197,6 +197,10 @@ async function fetchTemporaryVideo(fetchRef, url, signal, direct) {
         const reason = [401, 403, 404, 410].includes(response.status) ? '下载地址可能已失效' : '下载失败';
         throw new Error(`视频已生成，${reason}（HTTP ${response.status}）。请恢复原任务刷新下载地址。`);
     }
+    return verifiedVideoBlob(blob);
+}
+
+async function verifiedVideoBlob(blob) {
     const mime = await detectVideoMime(blob);
     if (!mime) throw new Error('视频已生成，但下载内容不是有效视频。请恢复原任务或向供应商核对文件。');
     return blob.type === mime ? blob : blob.slice(0, blob.size, mime);
@@ -1131,13 +1135,14 @@ export function createExecutionCoreApi({
                 throw error;
             });
             if (!res.ok) { await res.body?.cancel(); throw new Error('视频下载失败 (' + res.status + ')'); }
-            return res.blob();
+            return verifiedVideoBlob(await res.blob());
         }
         let directError = null;
         try {
             const directRes = await fetchRef(videoUrl, { signal });
             if (!directRes.ok) throw new Error(`视频直连下载失败 (${directRes.status})`);
-            return await directRes.blob();
+            const blob = await directRes.blob();
+            return localAsset ? blob : verifiedVideoBlob(blob);
         } catch (error) {
             directError = error;
             addLog('warning', '视频直连下载失败', error.message, videoUrl);
@@ -1158,7 +1163,7 @@ export function createExecutionCoreApi({
                 const bodyText = await proxyRes.text();
                 throw new Error(formatProxyErrorMessage(proxyRes.status, bodyText, '视频代理下载失败'));
             }
-            return await proxyRes.blob();
+            return verifiedVideoBlob(await proxyRes.blob());
         } catch (error) {
             proxyError = error;
             addLog('warning', '视频代理下载失败', error.message, videoUrl);

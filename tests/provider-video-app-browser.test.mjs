@@ -130,6 +130,19 @@ async function openVideoPicker(app) {
     })()`);
 }
 
+test('Local rejects a text body labeled as WebM without resubmitting the video', {
+    skip: process.platform !== 'win32', timeout: 60000
+}, t => withVideoSites(t, async ({ app, fixture, calls }) => {
+    fixture.video = Buffer.from('not a video');
+    await openParameters(app, 'movie');
+    await app.evaluate("document.querySelector('#image-parameter-panel [data-parameter-action=generate]').click()");
+    await app.waitFor(saved + '.then(s => s.nodes[0].mediaTaskBinding?.acquisition === "failed")');
+    await openNodeFailure(app, 'movie');
+    await app.waitFor('document.body.innerText.includes("不是有效视频")');
+    assert.equal(calls.filter(c => c.method === 'POST').length, 1);
+    assert.equal(calls.filter(c => c.path.endsWith('/content')).length, 1);
+}));
+
 test('queued video survives a local stop and restart, refreshes a failed download only on the original site', {
     skip: process.platform !== 'win32', timeout: 60000
 }, t => withVideoSites(t, async ({ app, fixture, calls }) => {
